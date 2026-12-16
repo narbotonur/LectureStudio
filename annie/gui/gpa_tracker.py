@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, Q
                             QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from annie.gpa_tracker import GRADE_SCALE, GpaStore
-from annie.gui.design import TEXT, label, role
+from annie.gui.design import current_palette, label, role
 
 
 def _metric(title):
@@ -352,8 +352,9 @@ class GpaTrackerPage(QWidget):
             for column in (0, 1, 3):
                 cell = self.table.item(row, column)
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+            fg = QColor(current_palette()['text'])
             for column in range(4):
-                self.table.item(row, column).setForeground(QColor(TEXT))
+                self.table.item(row, column).setForeground(fg)
         self.table.blockSignals(False)
         if summary['items']:
             self.table.selectRow(0)

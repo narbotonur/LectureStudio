@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
 
 from PyQt5.QtWidgets import QInputDialog, QLineEdit, QSplitter
 
-from annie.gui.design import ACCENT, BACKGROUND, BORDER, MUTED, SURFACE, TEXT, label, role
+from annie.gui.design import current_palette, label, role
 from annie.lecture_actions import normalize_segments, transcript_fingerprint
 
 
@@ -35,11 +35,12 @@ class GraphCanvas(QWidget):
         self.update()
 
     def paintEvent(self, event):
+        pal = current_palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(SURFACE))
+        painter.fillRect(self.rect(), QColor(pal['surface']))
         if not self.graph:
-            painter.setPen(QColor(MUTED))
+            painter.setPen(QColor(pal['muted']))
             painter.drawText(self.rect(), Qt.AlignCenter, 'Review a source and choose Use this lab to begin.')
             return
         nodes = self.graph['nodes']
@@ -57,7 +58,7 @@ class GraphCanvas(QWidget):
             start, end = positions[a], positions[b]
             on_path = (a, b) in path_edges or (not self.graph['directed'] and (b, a) in path_edges)
             active = active_edge == [a, b] or (not self.graph['directed'] and active_edge == [b, a])
-            painter.setPen(QPen(QColor(ACCENT if on_path or active else MUTED), 3 if on_path or active else 1.4))
+            painter.setPen(QPen(QColor(pal['accent'] if on_path or active else pal['muted']), 3 if on_path or active else 1.4))
             if a == b:
                 loop = QRectF(start.x()+8, start.y()-36, 34, 28)
                 painter.drawArc(loop, 0, 300*16)
@@ -71,22 +72,22 @@ class GraphCanvas(QWidget):
                 if self.graph['directed']:
                     perpendicular = QPointF(-unit.y(), unit.x())
                     arrow = QPolygonF([tip, tip-unit*10+perpendicular*5, tip-unit*10-perpendicular*5])
-                    painter.setBrush(QColor(ACCENT if on_path or active else MUTED))
+                    painter.setBrush(QColor(pal['accent'] if on_path or active else pal['muted']))
                     painter.drawPolygon(arrow)
                 point = (start+end)/2 + QPointF(8, -8)
             text = f"{edge['weight']:g}" if self.weighted else '1'
             box = QRectF(point.x()-18, point.y()-10, 36, 20)
-            painter.fillRect(box, QColor(SURFACE))
-            painter.setPen(QColor(TEXT))
+            painter.fillRect(box, QColor(pal['surface']))
+            painter.setPen(QColor(pal['text']))
             painter.drawText(box, Qt.AlignCenter, text)
         visited, queued = set(self.step.get('visited', [])), set(self.step.get('queue', []))
         for node in nodes:
             point = positions[node]
             current = node == self.step.get('current')
-            painter.setBrush(QColor(ACCENT if current else BACKGROUND))
-            painter.setPen(QPen(QColor(ACCENT if current or node in visited else BORDER), 3 if node in queued else 1.6))
+            painter.setBrush(QColor(pal['accent'] if current else pal['bg']))
+            painter.setPen(QPen(QColor(pal['accent'] if current or node in visited else pal['border']), 3 if node in queued else 1.6))
             painter.drawEllipse(point, node_radius, node_radius)
-            painter.setPen(QColor(BACKGROUND if current else TEXT))
+            painter.setPen(QColor(pal['accent_ink'] if current else pal['text']))
             painter.drawText(QRectF(point.x()-18, point.y()-15, 36, 30), Qt.AlignCenter, node)
 
 

@@ -32,6 +32,9 @@ def run(check_secrets=True):
     from annie.study_sessions import StudyStore
     from annie.meta_voice import MetaVoiceBackend
     from annie.meta_client import MetaClient
+    from annie.gui.lecture_ink import SlidePages
+    from annie.gui.phone_inbox import _qr_code
+    from pypdf import PdfWriter
     from websockets.sync.client import connect
 
     check(not cfg.GEMINI_API_KEY and not cfg.GROQ_API_KEY and not cfg.META_API_KEY, 'Fresh profile contains an API key')
@@ -69,9 +72,9 @@ def run(check_secrets=True):
     window = MeetingWindow()
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
-    window._switch_tab(5)
     app.processEvents()
-    check(window.stack.count() == 13, 'Studio workspace missing')
+    check(window.stack.count() == 16 and window.home_page.isVisibleTo(window), 'Studio home or workspace missing')
+    window._switch_tab(5)
     from annie.graph_lab import run_lab
     experiment = run_lab({'nodes': ['A', 'B', 'C'], 'directed': True, 'start': 'A', 'target': 'C',
         'edges': [{'source': 'A', 'target': 'C', 'weight': 10},
@@ -92,6 +95,18 @@ def run(check_secrets=True):
     reloaded = load_transcript(archive_path(cfg.DATA_DIR, window._lecture['id']))
     check(reloaded['notes'] == 'Edited fixture notes' and reloaded['segments'][0]['text'] == 'Saved test segment',
           'Saved lecture did not survive a profile migration')
+    check('Practice from sources…' in window.lecture_tools.commands
+          and 'Personal budget…' in window.settings_page.commands, 'Practice or personal tools are missing')
+    slides = Path(cfg.DATA_DIR) / 'diagnostic-slides.pdf'
+    writer = PdfWriter()
+    writer.add_blank_page(250, 160)
+    writer.write(slides)
+    pages = SlidePages(slides)
+    try:
+        check(not pages.render(0).isNull(), 'PDF annotation renderer is unavailable')
+    finally:
+        pages.close()
+    check(not _qr_code('http://127.0.0.1:12345/example/').isNull(), 'Phone transfer QR renderer failed')
     _, review = Scheduler().review_card(Card(), Rating.Good)
     check(review.rating == Rating.Good, 'Flashcard scheduler failed')
     window.close()
@@ -100,7 +115,9 @@ def run(check_secrets=True):
     dock.hide_immediately()
     app.processEvents()
     print(json.dumps({'status': 'ok', 'checks': ['fresh-profile', 'calendar-discovery',
-          'Whisper-backend-imports', 'Meta-adapter-imports', 'setup-window', 'thirteen-Studio-workspaces', 'executable-graph-engine', 'dock-assets', 'lecture-archive-v1-to-v2', 'offline-flashcards'] + native_checks +
+          'Whisper-backend-imports', 'Meta-adapter-imports', 'setup-window', 'Studio-home-and-workspaces',
+          'executable-graph-engine', 'dock-assets', 'lecture-archive-v1-to-v2', 'offline-flashcards',
+          'practice-and-personal-tools', 'PDF-annotation-renderer', 'phone-transfer-QR'] + native_checks +
           (['native-secret-storage'] if check_secrets else []),
           'skipped': [] if check_secrets else ['native-secret-storage (noninteractive build check)']}))
     return 0

@@ -9,7 +9,7 @@ Keep the _internal folder and worker executable beside LectureStudio.exe. Do not
 
 ## Your AI account
 
-For lecture actions, enter your Meta Model API key in More > Accounts & Setup.
+For lecture actions, enter your Meta Model API key in Settings > Accounts and setup.
 Analyze current lecture sends its timestamped transcript to Meta. Review the source
 quote and proposed interpretation, then approve deadlines or study actions locally.
 Optional Muse Voice sends audio to Meta; Local Whisper remains the default and is
@@ -21,18 +21,18 @@ Local Whisper transcription runs on your PC. Open **Test audio** in the recordin
 
 Automatic legacy note generation is off by default. Create notes when needed from
 Lecture, or inspect the transcript and Review actions immediately. Saved transcripts
-reopen through More > Open saved transcript.
+reopen through Lectures > Library.
 
 ## Your Google Calendar
 
-Prayer times are independent of Google Calendar: open **More > Prayer times widget · Намаз**.
+Prayer times are independent of Google Calendar. Open **Settings > Open prayer times widget**.
 See `PRAYER_WIDGET.md` for city selection, madhhab, calculation methods and separate login startup.
 
 No Google login, password, OAuth client, or API key is included in this release.
 1. Create your own Google Cloud project and enable Google Calendar API.
 2. Configure Google Auth Platform branding/audience and Calendar scopes. For an External app in Testing, add your own Google email to Test users.
 3. Create an OAuth client of type Desktop app; download its JSON file.
-4. In Studio: More > Accounts & Setup > Import Google client JSON > Connect Google.
+4. In Studio, open **Settings > Accounts and setup > Import Google client JSON > Connect Google**.
 5. Sign into your own account in the browser and approve Calendar access.
 
 Official instructions: https://developers.google.com/workspace/calendar/api/quickstart/python

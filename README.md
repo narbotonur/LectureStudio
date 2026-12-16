@@ -2,14 +2,19 @@
 
 Local-first desktop workspace for turning lectures into an organized study system.
 
-[Download the Windows x64 release and the optional Chrome adapter](https://github.com/narbotonur/LectureStudio/releases/tag/v0.9.2).
+[Download the Windows x64 release and the optional Chrome adapter](https://github.com/narbotonur/LectureStudio/releases/tag/v1.0.0).
 
 ## Local lecture library and speaker analysis
 
-Open **Lecture → Library** (or **More → Lecture library**) to search archived transcripts, notes and
-cards. Lecture details, edits and audio links are saved per lecture. In **Transcript**, double-click a
+On **Home**, choose **Set up recording**, **Import audio**, or **Open lecture library**. The
+**Quick guide** walks through recording, checking the transcript, and reopening your work. **Lectures**
+contains Notes, Transcript, Flashcards, Review, and file tools. **Plan** contains schedules,
+deadlines, and Campus Radar. **Study** contains the timer, grades, routines, and interactive labs.
+
+Open **Lectures → Library** to search archived transcripts, notes and cards. Lecture details, edits
+and audio links are saved per lecture. In **Transcript**, double-click a
 passage to play its recording from that time. Right-click a passage to edit its text or change its
-speaker. **More → Restore lecture revision** opens the local edit history.
+speaker. **Lectures → Tools → Open revision history** opens the local edit history.
 
 Use **Test audio** beside the recording controls to record and play a five-second sample from the
 selected source. The **Local models** tab can prepare the configured Whisper model and install the
@@ -30,6 +35,25 @@ transcripts reopen in Studio 0.9 and are saved in version 2 on editing. If an ol
 audio link, choose **Link audio** and select the original file. Restore the profile backup to use
 the older app with the previous data format.
 
+## Practice, phone files, and personal tools
+
+- **Lectures → Tools → Practice from sources** uses selected lectures, text-readable PDFs,
+  PowerPoint, Word, or text files. Answer each question, reveal its source quote, and retry missed
+  questions. Practice uses excerpts. Select Ollama with the Llama 3.2 model for on-device
+  generation, or explicitly choose Gemini to send the selected excerpts to that provider.
+- **Lectures → Tools → Draw on lecture slides** opens a blank canvas or an attached PDF/image.
+  Draw while recording, or seek to a point in stored audio before drawing. **Reveal ink with
+  audio** follows annotated pages and shows strokes as playback reaches them.
+- **Plan → Export calendar** saves local classes and open deadlines from the selected date range
+  as an iCalendar snapshot for another calendar app.
+- **Lectures → Tools → Receive files from phone** opens a temporary upload link and QR code.
+  Use the same trusted Wi-Fi or hotspot. Received recordings can go straight to transcription
+  and supported documents can go straight to practice. The receiver stops when the inbox closes.
+- **Settings → Application activity** optionally measures foreground app time while Studio is open.
+  It stores app names and daily totals on this computer.
+- **Settings → Personal budget** imports selected CSV statements with a signed amount column, lets
+  you categorize transactions, and compares spending with monthly limits per currency.
+
 ## Hackathon development branch
 
 **Hackathon release** [v0.8.0 for Windows and Chrome](https://github.com/narbotonur/LectureStudio/releases/tag/v0.8.0).
@@ -49,14 +73,14 @@ actions → Today. New work is measured against tag `pre-hackathon-baseline`
   running. See [setup and boundaries](browser/campus-radar/README.md) and
   [implementation evidence](docs/CAMPUS_RADAR_IMPLEMENTATION.md). Gmail and advance
   deadline reminders are not connected yet.
-- Review uses Muse Spark with a Meta Model API key supplied in More → Accounts & Setup.
+- Review uses Muse Spark with a Meta Model API key supplied in Settings → Accounts and setup.
   Quote/timestamp checks establish where the text was transcribed; the user checks
   ASR accuracy and the model's interpretation before approving.
 - Optional Muse Voice sends selected audio to Meta. Local Whisper remains the default
   and fallback; Russian and Kazakh are not in Meta Voice's evaluated language list.
 - Recording saves audio while a cold local model prepares. Automatic legacy notes
   are disabled by default, so a completed transcript is available immediately.
-  Timestamped transcripts are saved locally and reopen through More → Open saved transcript.
+  Timestamped transcripts are saved locally and reopen through Lectures → Library.
 - Routines support busy-day minimums, normal and ideal goals, separate durations,
   context anchors and quick check-ins. Existing records migrate additively.
 - Academics accepts inline scores such as `17/20` or `85%` and has a what-if preview.

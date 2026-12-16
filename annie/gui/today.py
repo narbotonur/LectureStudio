@@ -14,10 +14,8 @@ from annie.planner import TZ
 
 class TodayPage(QWidget):
     navigate = pyqtSignal(int)
-    library_requested = pyqtSignal()
     study_requested = pyqtSignal(str)
     lab_requested = pyqtSignal(str)
-    inbox_requested = pyqtSignal()
 
     def __init__(self, parent=None, root=None):
         super().__init__(parent)
@@ -38,17 +36,6 @@ class TodayPage(QWidget):
         layout.addLayout(top)
         self.date_label = label('', 'muted')
         layout.addWidget(self.date_label)
-        links = QHBoxLayout()
-        for text, open_page in (('Record or import', lambda: self.navigate.emit(0)),
-                                ('Lecture library', self.library_requested.emit),
-                                ('Study timer', lambda: self.navigate.emit(5))):
-            button = QPushButton(text)
-            button.clicked.connect(open_page)
-            links.addWidget(button)
-        inbox = QPushButton('Deadlines')
-        inbox.clicked.connect(self.inbox_requested.emit)
-        links.addWidget(inbox)
-        layout.addLayout(links)
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
@@ -101,10 +88,11 @@ class TodayPage(QWidget):
         from annie.campus_radar import RadarStore
         radar = RadarStore(root)
         unread = len(radar.events(unread_only=True))
-        radar_button = QPushButton(f'Campus Radar · {unread} unreviewed change(s)' if unread else 'Campus Radar · check source coverage')
-        radar_button.setMinimumHeight(32)
-        radar_button.clicked.connect(lambda: self.navigate.emit(12))
-        self.body.addWidget(radar_button)
+        if unread:
+            radar_button = QPushButton(f'Campus Radar · {unread} unreviewed change(s)')
+            radar_button.setMinimumHeight(32)
+            radar_button.clicked.connect(lambda: self.navigate.emit(12))
+            self.body.addWidget(radar_button)
         obligations = ObligationStore(root)
         pending_count = len(obligations.list_proposals('pending')) + len(ActionStore(root).list_actions('pending'))
         if pending_count:

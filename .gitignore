@@ -16,6 +16,8 @@ venv/
 !browser/campus-radar/manifest.json
 *.lock
 recordings/
+phone-inbox/
+lecture-ink/
 models/
 notes/
 study_guides/

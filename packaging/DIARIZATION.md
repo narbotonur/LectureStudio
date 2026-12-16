@@ -10,7 +10,7 @@ Source installations can add the optional runtime with the same Python environme
 python -m pip install -r packaging/requirements-diarization.txt
 ```
 
-With the Sherpa runtime available, open **More → Audio & local models → Local models** and choose
+With the Sherpa runtime available, open **Settings → Test audio and manage models → Local models** and choose
 **Download 46.6 MB** under **Speaker identification**. Studio verifies both files before enabling
 the downloaded pair. To use files already on your computer, place these two files in one folder
 and choose **Use a model folder**.

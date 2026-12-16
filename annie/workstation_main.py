@@ -7,8 +7,9 @@ os.environ['OPENCV_VIDEOIO_PRIORITY_MSMF'] = '0'
 os.environ['PYTHONUTF8'] = '1'
 
 from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon, QMenu, QStyle
+from PyQt5.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon, QMenu
 
+from annie.gui.design import studio_icon
 from annie.meeting_prompt import MeetingPromptController
 from annie.studio_router import StudioRouter
 
@@ -16,8 +17,15 @@ from annie.studio_router import StudioRouter
 def main(watch_only=None):
     if watch_only is None:
         watch_only = '--watch' in sys.argv[1:]
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Annie.LectureStudio.2')
+        except (AttributeError, OSError):
+            pass
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle('Fusion')
+    app.setWindowIcon(studio_icon())
     app.setQuitOnLastWindowClosed(False)
     if sys.platform == 'darwin':
         from annie.macos_support import set_studio_visible
@@ -109,7 +117,7 @@ def main(watch_only=None):
 
     tray = None
     if watch_only:
-        tray = QSystemTrayIcon(app.style().standardIcon(QStyle.SP_ComputerIcon), app)
+        tray = QSystemTrayIcon(studio_icon(), app)
         tray.setToolTip('Lecture Studio · Meeting and lecture reminders')
         tray_menu = QMenu()
         tray_menu.addAction('Open Lecture Studio', lambda: router.request())

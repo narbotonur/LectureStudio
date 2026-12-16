@@ -1,4 +1,12 @@
-# Lecture Studio 0.9.2 · Transcript navigation
+# Lecture Studio 1.0.0 · Calm Glass Workspace & Refined Prayer Widget
+
+- **Calm Glass 2.0 interface.** Unified flush top bar (`Ctrl+K` command palette, quick Record button, `Local-first` badge, custom app icon), collapsible left sidebar, live synced Namaz mini-card with progress bar, and refreshed **Home & Today** dashboard with recent lectures and pending findings overview.
+- **4 live switchable themes.** Switch between **Midnight Glass**, **Obsidian Emerald**, **Warm Dusk**, and **Daylight Paper** in Settings or the Command Palette with instant live updates and persistent preference saving.
+- **Refined Glass Prayer Times widget.** Added **Aurora**, **Focus**, **Horizon**, and **Ribbon** styles alongside 4 glass themes, crisp anti-aliased desktop-pinned corners (`desktop_pin.py`), and unpinned edge/corner resizing.
+- **App icon & packaging.** Added multi-resolution Lecture Studio icon (`lecture_studio.ico` / `lecture_studio.png`) wired into windows, system trays, Windows taskbar, and PyInstaller build specs.
+- **Reliability fixes.** Safe background thread cleanup on window close (`WeekFetch.stop_background`).
+
+## Lecture Studio 0.9.2 · Transcript navigation
 
 ## What's new since 0.8.0
 

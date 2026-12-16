@@ -26,6 +26,18 @@ METHODS = {1: 'Karachi · Фаджр 18° / Иша 18°', 3: 'Muslim World Leagu
            2: 'ISNA · 15° / 15°', 5: 'Egyptian Survey · 19.5° / 17.5°',
            4: 'Umm al-Qura · Makkah', 14: 'ДУМ России · 16° / 15°',
            15: 'Moonsighting Committee Worldwide'}
+CARD_STYLES = {
+    'aurora': 'Аврора · классическое стекло',
+    'focus': 'Фокус · крупный таймер',
+    'horizon': 'Горизонт · небесная дуга',
+    'ribbon': 'Полоса · тонкая панель',
+}
+GLASS_THEMES = {
+    'midnight': 'Ночь · глубокое стекло',
+    'aurora': 'Сияние · морской сумрак',
+    'dusk': 'Закат · тёплые сумерки',
+    'frost': 'Светлое стекло',
+}
 
 
 @dataclass
@@ -39,6 +51,9 @@ class PrayerSettings:
     always_on_top: bool = False
     desktop_pinned: bool = False
     position: list = field(default_factory=list)
+    custom_size: list = field(default_factory=list)
+    card_style: str = 'aurora'
+    glass_theme: str = 'midnight'
 
     def validate(self, require_city=True):
         self.city, self.country = self.city.strip(), self.country.strip()
@@ -59,6 +74,13 @@ class PrayerSettings:
         if (not isinstance(self.position, list) or len(self.position) not in (0, 2)
                 or any(type(v) is not int for v in self.position)):
             self.position = []
+        if (not isinstance(self.custom_size, list) or len(self.custom_size) not in (0, 2)
+                or any(type(v) is not int or v < 120 or v > 1600 for v in self.custom_size)):
+            self.custom_size = []
+        if self.card_style not in CARD_STYLES:
+            self.card_style = 'aurora'
+        if self.glass_theme not in GLASS_THEMES:
+            self.glass_theme = 'midnight'
         return self
 
     @property

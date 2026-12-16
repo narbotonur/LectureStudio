@@ -10,7 +10,9 @@ if sys.platform != 'darwin':
 root = Path(SPECPATH).parent
 import runpy
 studio_version = runpy.run_path(str(root / 'annie/version.py'))['VERSION']
-datas = [(str(root / 'annie/gui/assets/portals'), 'annie/gui/assets/portals')]
+datas = [(str(root / 'annie/gui/assets/portals'), 'annie/gui/assets/portals'),
+         (str(root / 'annie/gui/assets/lecture_studio.ico'), 'annie/gui/assets'),
+         (str(root / 'annie/gui/assets/lecture_studio.png'), 'annie/gui/assets')]
 datas += collect_data_files('tzdata')
 helper = root / 'native/macos/bin/LectureAudioCapture'
 if not helper.is_file():
@@ -19,7 +21,7 @@ binaries = [(str(helper), '.')]
 hidden = ['soundcard', 'keyring.backends.macOS', 'AppKit', 'Quartz', 'AVFoundation',
           'google.auth.transport.requests', 'google_auth_oauthlib.flow',
           'googleapiclient.discovery', 'google.genai', 'pypdf', 'PIL.Image', 'PyQt5.QtSvg']
-for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard'):
+for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'pypdfium2_raw'):
     data, binary, imports = collect_all(package)
     datas += data
     binaries += binary

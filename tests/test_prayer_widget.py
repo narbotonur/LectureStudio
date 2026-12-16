@@ -212,6 +212,29 @@ class PrayerWidgetTests(unittest.TestCase):
         self.assertEqual(self.widget.tiles['Asr'][1].text(), '16:35')
         self.assertTrue(self.widget.tiles['Asr'][0].property('next'))
         self.assertEqual(len(self.widget.tiles), 6)
+        self.assertIn('Раби ас-сани', self.widget.hijri_label.text())
+        self.assertEqual(self.widget.method_label.text(), 'Ханафитский · Karachi')
+
+    def test_interval_progress_and_past_prayers_are_highlighted(self):
+        from annie.gui.prayer_card import PrayerIcon
+        self.assertEqual(self.widget.progress_bar.value(), 642)
+        self.assertTrue(self.widget.progress_bar.isVisible())
+        self.assertTrue(self.widget.tiles['Asr'][0].findChild(PrayerIcon)._active)
+        self.assertTrue(self.widget.tiles['Sunrise'][0].findChild(PrayerIcon)._dimmed)
+
+    def test_progress_waits_until_previous_prayer_is_available(self):
+        before_fajr = datetime(2026, 9, 12, 22, 0, tzinfo=timezone.utc)
+        self.widget.tick(before_fajr)
+        self.assertEqual(self.widget.next_label.text(), 'До Фаджра')
+        self.assertFalse(self.widget.progress_bar.isVisible())
+
+    def test_next_day_fajr_progress_uses_todays_isha(self):
+        after_isha = datetime(2026, 9, 12, 18, 0, tzinfo=timezone.utc)
+        self.widget.tick(after_isha)
+        self.assertEqual(self.widget.next_label.text(), 'До Фаджра · завтра')
+        self.assertTrue(self.widget.tiles['Fajr'][0].property('next'))
+        self.assertEqual(self.widget.tiles['Fajr'][1].text(), '04:00')
+        self.assertEqual(self.widget.progress_bar.value(), 333)
 
     def test_compact_mode_animates_and_persists(self):
         self.widget.toggle_size()
@@ -224,13 +247,54 @@ class PrayerWidgetTests(unittest.TestCase):
         self.assertEqual(self.widget.width(), 250)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows desktop surface')
-    def test_windows_surface_remains_non_layered_across_pin_changes(self):
-        self.assertFalse(self.widget.testAttribute(Qt.WA_TranslucentBackground))
-        self.assertTrue(self.widget.autoFillBackground())
-        self.assertFalse(self.widget.mask().isEmpty())
+    def test_windows_surface_uses_antialiased_layered_alpha_across_pin_changes(self):
+        self.assertTrue(self.widget.testAttribute(Qt.WA_TranslucentBackground))
+        self.assertTrue(self.widget.mask().isEmpty())
         self.widget.set_pinned(True)
         self.widget.set_pinned(False)
-        self.assertFalse(self.widget.testAttribute(Qt.WA_TranslucentBackground))
+        self.assertTrue(self.widget.testAttribute(Qt.WA_TranslucentBackground))
+        self.assertTrue(self.widget.mask().isEmpty())
+
+    def test_edge_resize_works_unpinned_and_locks_when_pinned(self):
+        from PyQt5.QtCore import QPoint
+        self.widget.set_pinned(False)
+        start_w, start_h = self.widget.width(), self.widget.height()
+        # Simulate dragging the bottom-right corner outward by (+80, +40)
+        corner_local = QPoint(start_w - 2, start_h - 2)
+        self.assertEqual(self.widget._resize_edges(corner_local), 'rb')
+        origin_global = self.widget.mapToGlobal(corner_local)
+        press = Mock()
+        press.button.return_value = Qt.LeftButton
+        press.pos.return_value = corner_local
+        press.globalPos.return_value = origin_global
+        self.widget.mousePressEvent(press)
+        self.assertEqual(self.widget._resize_edges_active, 'rb')
+        move = Mock()
+        move.buttons.return_value = Qt.LeftButton
+        move.globalPos.return_value = origin_global + QPoint(80, 40)
+        self.widget.mouseMoveEvent(move)
+        release = Mock()
+        release.pos.return_value = QPoint(self.widget.width() // 2, self.widget.height() // 2)
+        self.widget.mouseReleaseEvent(release)
+        self.assertEqual(self.widget.width(), start_w + 80)
+        self.assertEqual(self.widget.height(), start_h + 40)
+        self.assertEqual(self.store.settings().custom_size, [start_w + 80, start_h + 40])
+        # When pinned, edge detection and resizing are disabled.
+        self.widget.settings.desktop_pinned = True
+        self.assertEqual(self.widget._resize_edges(QPoint(self.widget.width() - 2, self.widget.height() - 2)), '')
+
+    def test_settings_dialog_style_and_theme_pills_preview_and_save(self):
+        from annie.gui.prayer_widget import PrayerSettingsDialog
+        dialog = PrayerSettingsDialog(self.widget.settings)
+        seen = []
+        dialog.appearance_preview.connect(lambda s, t: seen.append((s, t)))
+        dialog.style_buttons['horizon'].click()
+        dialog.theme_buttons['dusk'].click()
+        self.assertEqual(seen[-1], ('horizon', 'dusk'))
+        dialog._save()
+        self.assertEqual(dialog.value.card_style, 'horizon')
+        self.assertEqual(dialog.value.glass_theme, 'dusk')
+        dialog.deleteLater()
 
     def test_stale_schedule_is_cleared_in_ui(self):
         self.widget.tick(NOW + timedelta(days=2))
@@ -261,9 +325,37 @@ class PrayerWidgetTests(unittest.TestCase):
         signature = settings.signature
         settings.desktop_pinned = True
         settings.compact = True
+        settings.card_style = 'horizon'
+        settings.glass_theme = 'frost'
         settings.validate()
         self.assertEqual(settings.signature, signature)
         self.assertIsNotNone(self.store.cache(settings))
+
+    def test_card_styles_and_glass_themes_switch_and_persist(self):
+        from annie.gui.prayer_card import PrayerIcon
+        for style, expected_arc, expected_hero, expected_height in (
+            ('aurora', False, False, 268),
+            ('focus', False, True, 266),
+            ('horizon', True, False, 296),
+            ('ribbon', False, False, 154),
+        ):
+            self.widget.set_card_style(style)
+            deadline = time.monotonic() + 2
+            while self.widget._animation and self.widget._animation.state() and time.monotonic() < deadline:
+                QTest.qWait(20)
+            self.assertEqual(self.widget.settings.card_style, style)
+            self.assertEqual(self.store.settings().card_style, style)
+            self.assertEqual(self.widget.arc_widget.isVisible(), expected_arc)
+            self.assertEqual(self.widget.hero_panel.isVisible(), expected_hero)
+            self.assertEqual(self.widget.height(), expected_height)
+        self.widget.set_glass_theme('frost')
+        self.assertEqual(self.store.settings().glass_theme, 'frost')
+        self.assertTrue(self.widget.tiles['Asr'][0].findChild(PrayerIcon)._light_glass)
+        self.assertTrue(self.widget.pin_button._light_glass)
+        # Unknown stored values degrade gracefully without breaking startup.
+        bad = PrayerSettings(city='Astana', country='Kazakhstan', card_style='unknown', glass_theme='invalid').validate()
+        self.assertEqual(bad.card_style, 'aurora')
+        self.assertEqual(bad.glass_theme, 'midnight')
 
     def test_glass_card_contains_six_distinct_vector_symbols(self):
         from annie.gui.prayer_card import PrayerIcon
@@ -310,6 +402,7 @@ class PrayerWidgetTests(unittest.TestCase):
         self.assertEqual(self.widget.data, original)
         self.assertEqual(self.widget.tiles['Asr'][1].text(), '16:35')
         self.assertIn('Обновление не удалось', self.widget.footer.text())
+        self.assertIn('offline', self.widget.footer.toolTip())
 
     def test_cached_day_does_not_make_repeated_network_requests(self):
         with patch('annie.gui.prayer_widget.refresh_due', return_value=False), \
@@ -384,19 +477,15 @@ class DesktopPinTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(sys, 'platform', 'win32'))
-        self.state = {'parent': 0, -16: 0x80000000, -20: 0x80}
+        self.state = {'owner': 0, -20: 0x80080}  # WS_EX_LAYERED | WS_EX_TOOLWINDOW
         self.gui = Mock()
         self.gui.IsWindow.side_effect = lambda hwnd: hwnd in (11, 99)
-        self.gui.GetParent.side_effect = lambda hwnd: self.state['parent']
-        self.gui.GetWindowRect.return_value = (140, 200, 620, 426)
+        self.gui.GetWindow.side_effect = lambda hwnd, cmd: self.state['owner'] if cmd == 4 else 0
         self.gui.GetWindowLong.side_effect = lambda hwnd, key: self.state[key]
         self.gui.SetWindowLong.side_effect = lambda hwnd, key, value: self.state.update({key: value})
-        self.gui.SetParent.side_effect = lambda hwnd, parent: self.state.update(parent=parent)
-        self.gui.ScreenToClient.side_effect = lambda hwnd, point: (point[0] - 100, point[1] - 50)
-        con = types.SimpleNamespace(GWL_STYLE=-16, GWL_EXSTYLE=-20, WS_POPUP=0x80000000,
-             WS_CHILD=0x40000000, WS_EX_TOOLWINDOW=0x80, WS_EX_APPWINDOW=0x40000,
-             WS_EX_TOPMOST=8, HWND_TOP=0, HWND_NOTOPMOST=-2, SWP_NOACTIVATE=16,
-             SWP_FRAMECHANGED=32, SWP_SHOWWINDOW=64)
+        con = types.SimpleNamespace(GWL_EXSTYLE=-20, GW_OWNER=4, WS_EX_TOOLWINDOW=0x80,
+             WS_EX_APPWINDOW=0x40000, WS_EX_TOPMOST=8, HWND_NOTOPMOST=-2,
+             SWP_NOMOVE=2, SWP_NOSIZE=1, SWP_NOACTIVATE=16, SWP_FRAMECHANGED=32, SWP_SHOWWINDOW=64)
         process = types.SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, 123))
         self.stack.enter_context(patch.dict(sys.modules, {'win32gui': self.gui,
                                                         'win32con': con, 'win32process': process}))
@@ -405,20 +494,24 @@ class DesktopPinTests(unittest.TestCase):
         proc.return_value.name.return_value = 'explorer.exe'
         self.dll = Mock()
         self.dll.AreDpiAwarenessContextsEqual.return_value = True
+        def fake_set_owner(hwnd, idx, owner):
+            val = owner.value if hasattr(owner, 'value') else owner
+            self.state['owner'] = int(val or 0)
+        self.dll.SetWindowLongPtrW.side_effect = fake_set_owner
         self.stack.enter_context(patch('ctypes.WinDLL', return_value=self.dll, create=True))
         from annie.desktop_pin import DesktopPin
         widget = Mock()
         widget.winId.return_value = 11
         self.pin = DesktopPin(widget)
 
-    def test_pin_attaches_our_hwnd_and_unpin_restores_native_styles(self):
+    def test_pin_attaches_owner_preserves_layered_alpha_and_restores_on_detach(self):
         original = self.state.copy()
         self.pin.attach()
         self.assertTrue(self.pin.attached)
-        self.assertEqual(self.state['parent'], 99)
-        self.assertTrue(self.state[-16] & 0x40000000)
-        self.assertFalse(self.state[-16] & 0x80000000)
-        self.assertEqual(self.gui.SetWindowPos.call_args.args[2:4], (40, 150))
+        self.assertEqual(self.state['owner'], 99)
+        self.assertTrue(self.state[-20] & 0x80000)  # WS_EX_LAYERED preserved for smooth corners
+        self.assertTrue(self.state[-20] & 0x08000000)  # WS_EX_NOACTIVATE
+        self.assertEqual(self.gui.SetWindowPos.call_args.args[:2], (11, 1))  # HWND_BOTTOM
         self.pin.detach()
         self.assertFalse(self.pin.attached)
         self.assertEqual(self.state, original)
@@ -436,20 +529,13 @@ class DesktopPinTests(unittest.TestCase):
         self.dll.AreDpiAwarenessContextsEqual.return_value = False
         with self.assertRaisesRegex(RuntimeError, 'DPI'):
             self.pin.attach()
-        self.gui.SetParent.assert_not_called()
+        self.dll.SetWindowLongPtrW.assert_not_called()
         self.gui.SetWindowLong.assert_not_called()
 
     def test_missing_desktop_is_not_faked_with_always_on_top(self):
         with patch('annie.desktop_pin.find_desktop_host', return_value=None):
             with self.assertRaisesRegex(RuntimeError, 'unavailable'):
                 self.pin.attach()
-        self.gui.SetWindowLong.assert_not_called()
-
-    def test_layered_surface_is_rejected_before_parenting(self):
-        self.state[-20] |= 0x80000
-        with self.assertRaisesRegex(RuntimeError, 'Transparent'):
-            self.pin.attach()
-        self.gui.SetParent.assert_not_called()
         self.gui.SetWindowLong.assert_not_called()
 
 

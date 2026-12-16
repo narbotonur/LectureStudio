@@ -83,6 +83,7 @@ FLOATING_HUD   = False
 WINDOW_OPACITY = 0.97
 WINDOW_WIDTH   = 920
 WINDOW_HEIGHT  = 580
+STUDIO_THEME   = 'midnight'
 
 # --- Audio Devices & Sensitivity ---
 AUDIO_INPUT_DEVICE      = None  # None = default mic, or integer index from sounddevice
@@ -136,6 +137,7 @@ def load_settings():
     global MEETING_PROMPTS_ENABLED, MEETING_PROMPT_AUDIO_SOURCE
     global WHISPER_MODEL
     global META_MODEL, TRANSCRIPTION_BACKEND, TRANSCRIPTION_LANGUAGE, AUTO_GENERATE_NOTES
+    global STUDIO_THEME
 
     if not os.path.exists(SETTINGS_FILE):
         _load_protected_settings()
@@ -194,6 +196,8 @@ def load_settings():
             TRANSCRIPTION_BACKEND = data['transcription_backend']
         TRANSCRIPTION_LANGUAGE = str(data.get('transcription_language') or '')
         AUTO_GENERATE_NOTES = bool(data.get('auto_generate_notes', False))
+        if data.get('studio_theme') in ('midnight', 'emerald', 'dusk', 'paper'):
+            STUDIO_THEME = data['studio_theme']
 
         print("  [CONFIG] Settings loaded from annie_settings.json")
     except Exception as e:
@@ -232,6 +236,7 @@ def save_settings():
         "transcription_backend": TRANSCRIPTION_BACKEND,
         "transcription_language": TRANSCRIPTION_LANGUAGE,
         "auto_generate_notes": AUTO_GENERATE_NOTES,
+        "studio_theme": STUDIO_THEME,
     }
     try:
         secrets = {name.lower(): globals()[name] for name in

@@ -4,7 +4,9 @@ from importlib.util import find_spec
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent
-datas = [(str(root / 'annie/gui/assets/portals'), 'annie/gui/assets/portals')]
+datas = [(str(root / 'annie/gui/assets/portals'), 'annie/gui/assets/portals'),
+         (str(root / 'annie/gui/assets/lecture_studio.ico'), 'annie/gui/assets'),
+         (str(root / 'annie/gui/assets/lecture_studio.png'), 'annie/gui/assets')]
 datas += [(str(root / 'annie/update_install.ps1'), 'annie')]
 datas += collect_data_files('tzdata')
 binaries = []
@@ -12,7 +14,7 @@ hidden = ['soundcard', 'win32crypt', 'win32timezone', 'pycaw.pycaw', 'comtypes.c
           'google.auth.transport.requests', 'google_auth_oauthlib.flow', 'googleapiclient.discovery',
           'google.genai', 'pypdf', 'PIL.Image', 'PyQt5.QtSvg']
 speaker_packages = ('sherpa_onnx',) if find_spec('sherpa_onnx') else ()
-for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', *speaker_packages):
+for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'pypdfium2_raw', *speaker_packages):
     data, binary, imports = collect_all(package)
     datas += data
     binaries += binary
@@ -52,7 +54,8 @@ for name in crt_names:
 a.binaries = normalized
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name='LectureStudio',
-          console=False, debug=False, strip=False, upx=False)
+          console=False, debug=False, strip=False, upx=False,
+          icon=str(root / 'annie/gui/assets/lecture_studio.ico'))
 worker = EXE(pyz, a.scripts, [], exclude_binaries=True, name='LectureStudioWorker',
              console=True, debug=False, strip=False, upx=False)
 coll = COLLECT(gui, worker, a.binaries, a.datas, strip=False, upx=False, name='LectureStudio')

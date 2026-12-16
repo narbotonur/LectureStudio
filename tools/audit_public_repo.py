@@ -51,7 +51,8 @@ def suspicious_path(path):
     lowered = path.name.casefold()
     parts = {part.casefold() for part in path.parts}
     return (path.suffix.casefold() in PRIVATE_SUFFIXES or lowered in PRIVATE_NAMES or
-            'recordings' in parts or lowered.startswith(('credentials.', 'client_secret.')))
+            bool(parts & {'recordings', 'phone-inbox', 'lecture-ink'})
+            or lowered.startswith(('credentials.', 'client_secret.')))
 
 
 def scan_tree(label, revision=None):

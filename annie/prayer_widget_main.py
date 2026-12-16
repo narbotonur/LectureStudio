@@ -7,8 +7,9 @@ import tempfile
 
 from PyQt5.QtCore import QLockFile, QObject, QTimer, pyqtSignal
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
-from PyQt5.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
+from PyQt5.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from annie.gui.design import studio_icon
 from annie.paths import DATA_DIR
 
 
@@ -99,6 +100,7 @@ def main():
     if not instance.acquire():
         return app.exec_()
     from annie.gui.prayer_widget import PrayerWidget
+    from annie.prayer_times import CARD_STYLES, GLASS_THEMES
     widget = PrayerWidget()
 
     def show():
@@ -107,16 +109,40 @@ def main():
             widget.raise_()
 
     instance.show_requested.connect(show)
-    tray = QSystemTrayIcon(app.style().standardIcon(QStyle.SP_ComputerIcon), app)
+    tray = QSystemTrayIcon(studio_icon(), app)
     tray.setToolTip('Намаз · виджет на рабочем столе')
     menu = QMenu()
     menu.addAction('Показать виджет', show)
     menu.addAction('Настройки…', widget.open_settings)
+    style_menu = menu.addMenu('Стиль карточки')
+    style_actions = {}
+    for key, title in CARD_STYLES.items():
+        action = style_menu.addAction(title)
+        action.setCheckable(True)
+        action.triggered.connect(lambda checked=False, s=key: widget.set_card_style(s))
+        style_actions[key] = action
+    theme_menu = menu.addMenu('Оттенок стекла')
+    theme_actions = {}
+    for key, title in GLASS_THEMES.items():
+        action = theme_menu.addAction(title)
+        action.setCheckable(True)
+        action.triggered.connect(lambda checked=False, t=key: widget.set_glass_theme(t))
+        theme_actions[key] = action
+    pin = None
     if sys.platform == 'win32':
         pin = menu.addAction('Закрепить на рабочем столе')
         pin.setCheckable(True)
         pin.triggered.connect(widget.set_pinned)
-        menu.aboutToShow.connect(lambda: pin.setChecked(widget.settings.desktop_pinned))
+
+    def sync_tray_checks():
+        for key, action in style_actions.items():
+            action.setChecked((not widget.settings.compact) and widget.settings.card_style == key)
+        for key, action in theme_actions.items():
+            action.setChecked(widget.settings.glass_theme == key)
+        if pin is not None:
+            pin.setChecked(widget.settings.desktop_pinned)
+
+    menu.aboutToShow.connect(sync_tray_checks)
     menu.addAction('Обновить расписание', lambda: widget.refresh(True))
     menu.addSeparator()
 

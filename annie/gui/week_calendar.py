@@ -10,11 +10,12 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (QAbstractScrollArea, QComboBox, QDateTimeEdit, QDialog, QFormLayout,
                             QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                             QMessageBox, QPushButton, QToolTip, QVBoxLayout, QWidget)
-from annie.gui.design import UI_FONT, apply_theme, label, role
+from annie.gui.design import UI_FONT, apply_theme, current_palette, label, role
 from annie.planner import LocalCalendarStore, _event_interval
 
 TZ = dt.timezone(dt.timedelta(hours=5))
 COLORS = ('#344E66', '#51426B', '#355744', '#675033', '#633F4D', '#34595E')
+_RETIRED_WORKERS = set()
 
 
 @dataclass
@@ -152,21 +153,22 @@ class WeekGrid(QAbstractScrollArea):
         offset = self.verticalScrollBar().value()
         sx = self.horizontalScrollBar().value()
         now = dt.datetime.now(TZ)
-        p.fillRect(self.viewport().rect(), QColor('#141813'))
+        pal = current_palette()
+        p.fillRect(self.viewport().rect(), QColor(pal['input']))
         p.setFont(QFont(UI_FONT, 9))
         for day in range(7):
             x = self.GUTTER + day * self.day_width - sx
             if self.monday + dt.timedelta(days=day) == now.date():
-                p.fillRect(QRectF(x, header, self.day_width, h - header), QColor('#1B2419'))
-            p.setPen(QColor('#30382C'))
+                p.fillRect(QRectF(x, header, self.day_width, h - header), QColor(pal['selection']))
+            p.setPen(QColor(pal['border']))
             p.drawLine(int(x), header, int(x), h)
         for hour in range(25):
             y = header + hour * self.HOUR - offset
             if y < header or y > h:
                 continue
-            p.setPen(QColor('#30382C'))
+            p.setPen(QColor(pal['border']))
             p.drawLine(self.GUTTER, int(y), w, int(y))
-            p.setPen(QColor('#20271D'))
+            p.setPen(QColor(pal['surface']))
             p.drawLine(self.GUTTER, int(y + self.HOUR / 2), w, int(y + self.HOUR / 2))
 
         self._hits = []
@@ -186,14 +188,14 @@ class WeekGrid(QAbstractScrollArea):
         if 0 <= day < 7:
             y = header + (now.hour + now.minute / 60) * self.HOUR - offset
             x = self.GUTTER + day * self.day_width - sx
-            p.setPen(QPen(QColor('#F18B80'), 2))
+            p.setPen(QPen(QColor(pal['danger']), 2))
             p.drawLine(int(x), int(y), int(x + self.day_width), int(y))
         p.restore()
 
         # Fixed day header and time gutter stay visible while scrolling.
-        p.fillRect(QRectF(0, 0, w, header), QColor('#1B2118'))
-        p.fillRect(QRectF(0, header, self.GUTTER, h - header), QColor('#141813'))
-        p.setPen(QColor('#919F86'))
+        p.fillRect(QRectF(0, 0, w, header), QColor(pal['surface']))
+        p.fillRect(QRectF(0, header, self.GUTTER, h - header), QColor(pal['input']))
+        p.setPen(QColor(pal['muted']))
         p.setFont(QFont(UI_FONT, 8))
         for hour in range(24):
             y = header + hour * self.HOUR - offset
@@ -205,7 +207,7 @@ class WeekGrid(QAbstractScrollArea):
         for day in range(7):
             date = self.monday + dt.timedelta(days=day)
             x = self.GUTTER + day * self.day_width - sx
-            p.setPen(QColor('#C5ED87' if date == now.date() else '#D9E1D1'))
+            p.setPen(QColor(pal['accent'] if date == now.date() else pal['text']))
             p.setFont(QFont(UI_FONT, 9, QFont.DemiBold))
             p.drawText(QRectF(x, 8, self.day_width, 20), Qt.AlignCenter, date.strftime('%a'))
             p.setFont(QFont(UI_FONT, 14, QFont.DemiBold))
@@ -437,7 +439,7 @@ class EliteTimetableView(QWidget):
                 self._pending = self.monday
             return
         self.status.setText('Refreshing calendar…')
-        self._worker = WeekFetch(self.monday, self)
+        self._worker = WeekFetch(self.monday)
         self._worker.loaded.connect(self._loaded)
         self._worker.finished.connect(self._finished)
         self._worker.start()
@@ -488,6 +490,24 @@ class EliteTimetableView(QWidget):
 
     def has_running_job(self):
         return self._worker is not None
+
+    def stop_background(self):
+        self._pending = None
+        worker = self._worker
+        self._worker = None
+        if worker is None:
+            return
+        for sig, slot in ((worker.loaded, self._loaded), (worker.finished, self._finished)):
+            try:
+                sig.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+        worker.requestInterruption()
+        if worker.isRunning():
+            _RETIRED_WORKERS.add(worker)
+            worker.finished.connect(lambda w=worker: (_RETIRED_WORKERS.discard(w), w.deleteLater()))
+        else:
+            worker.deleteLater()
 
     def _open_add(self):
         from annie.gui.meeting_window import EliteAddClassModal

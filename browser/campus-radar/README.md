@@ -2,7 +2,7 @@
 
 Local development extension, not yet a published Chrome Web Store package. Installation is a separate, explicit user action. Do not install it silently or bypass school-managed browser policies.
 
-1. In Lecture Studio open **More → Campus Radar → Enable browser receiver** and copy the pairing code.
+1. In Lecture Studio open **Plan → Campus Radar → Enable browser receiver** and copy the pairing code.
 2. After approving installation, load this folder as an unpacked extension using Chrome's extension management page. Reload existing WeBWorK tabs once after installation.
 3. Open a signed-in NU WeBWorK course page, open the extension popup, paste the code, and choose **Watch this course**.
 4. Leave Lecture Studio and a signed-in tab for each watched course running. Use the popup to check, pause, resume or remove a course. In Studio, inspect the last successful check or mute alerts for a source. Use **Stop all watching** or disable the receiver to stop every check.

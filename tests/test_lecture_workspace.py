@@ -30,6 +30,7 @@ class LectureWorkspaceTests(unittest.TestCase):
             patch('annie.updates.UpdateService.start_automatic'),
             patch('annie.gui.study_timer.StudyTimerPage.sync_pending'),
             patch('annie.platform_support.audio_sources', return_value=[('Default microphone', 'default')]),
+            patch('annie.calendar_service.is_connected', return_value=False),
         ]
         for item in dependencies:
             item.start()
@@ -212,7 +213,7 @@ class LectureWorkspaceTests(unittest.TestCase):
         window._entrance_played = True
         window.show()
         window.resize(640, 500)
-        for tab in (1, 4, 6, 9, 10, 1):
+        for tab in (1, 4, 6, 9, 10, meeting_window.HOME_PAGE, meeting_window.SETTINGS_PAGE, 1):
             window._switch_tab(tab)
             QTest.qWait(20)
             self.assertEqual(window.size(), QSize(640, 500))
@@ -236,7 +237,7 @@ class LectureWorkspaceTests(unittest.TestCase):
         window.lecture_buttons[1].click()
         self.assertTrue(window.workspace_buttons[0].isChecked())
         self.assertTrue(window.lecture_buttons[1].isChecked())
-        window.workspace_buttons[4].click()
+        window.workspace_buttons[9].click()
         self.assertFalse(window.lecture_navigation.isVisibleTo(window))
         window.workspace_buttons[0].click()
         self.assertEqual(window.stack.currentIndex(), 1)
@@ -248,6 +249,52 @@ class LectureWorkspaceTests(unittest.TestCase):
                 patch.object(dialog, 'exec_', return_value=QDialog.Rejected):
             QTest.keyClick(window, Qt.Key_O, Qt.ControlModifier)
             library.assert_called_once_with(self.root, window)
+
+    def test_home_exposes_recording_import_and_library(self):
+        window = self.window
+        self.assertEqual(window.stack.currentIndex(), meeting_window.HOME_PAGE)
+        self.assertTrue(window.home_page.isVisibleTo(window))
+        with patch.object(QFileDialog, 'getOpenFileName', return_value=('', '')) as select:
+            window.home_page.import_audio.click()
+            select.assert_called_once()
+        self.assertEqual(window.stack.currentIndex(), meeting_window.HOME_PAGE)
+        dialog = QDialog(window)
+        with patch.object(meeting_window, 'LectureLibrary', return_value=dialog) as library, \
+                patch.object(dialog, 'exec_', return_value=QDialog.Rejected):
+            window.home_page.library.click()
+            library.assert_called_once_with(self.root, window)
+        window.home_page.record.click()
+        self.assertEqual(window.stack.currentIndex(), 0)
+        self.assertTrue(window.recording_panel.isVisibleTo(window))
+        self.assertTrue(window.record_btn.isEnabled())
+        self.assertFalse(window.fuse_btn.isEnabled())
+        self.assertFalse(window.gen_anki_btn.isEnabled())
+        window.user_scratchpad.setPlainText('My lecture notes')
+        self.assertTrue(window.fuse_btn.isEnabled())
+        window.notes_area.setPlainText('Study material')
+        self.assertTrue(window.gen_anki_btn.isEnabled())
+
+    def test_grouped_navigation_keeps_lecture_and_study_tools_reachable(self):
+        window = self.window
+        window.workspace_buttons[9].click()
+        window.plan_buttons[12].click()
+        self.assertTrue(window.workspace_buttons[9].isChecked())
+        self.assertEqual(window.stack.currentIndex(), 12)
+        window.workspace_buttons[5].click()
+        window.study_buttons[11].click()
+        self.assertTrue(window.workspace_buttons[5].isChecked())
+        self.assertEqual(window.stack.currentIndex(), 11)
+        window.workspace_buttons[0].click()
+        window.lecture_buttons[10].click()
+        self.assertTrue(window.workspace_buttons[0].isChecked())
+        self.assertEqual(window.stack.currentIndex(), 10)
+        window.lecture_buttons[meeting_window.LECTURE_TOOLS_PAGE].click()
+        window.lecture_tools.commands['Open the lecture assistant'].click()
+        self.assertTrue(window.lecture_buttons[meeting_window.LECTURE_TOOLS_PAGE].isChecked())
+        self.assertEqual(window.stack.currentIndex(), 3)
+        window.workspace_buttons[meeting_window.SETTINGS_PAGE].click()
+        self.assertTrue(window.settings_page.isVisibleTo(window))
+        self.assertIs(window.settings_page.commands['Check for updates'], window.updates_panel.check_button)
 
     def test_stop_recording_stays_available_outside_lecture(self):
         window = self.window
@@ -296,3 +343,37 @@ class LectureWorkspaceTests(unittest.TestCase):
         path = save_transcript(self.root, [passage(1, 'chapter'), passage(21, 'деректер құрылымы')], 'Search fixture')
         results = search_library(library_entries(self.root), 'құрылымы')
         self.assertEqual([(entry[0], entry[2]) for entry in results], [(path, 21)])
+
+    def test_studio_themes_switch_live_and_persist_in_settings(self):
+        from annie import config as cfg
+        from annie.gui.design import current_palette, current_theme_name, set_studio_theme
+        original = current_theme_name()
+        try:
+            with patch.object(cfg, 'SETTINGS_FILE', str(self.root / 'annie_settings.json')), \
+                 patch.object(cfg, 'SECRETS_FILE', str(self.root / 'accounts.dpapi')):
+                self.window.workspace_buttons[meeting_window.SETTINGS_PAGE].click()
+                for key, expected_light in (('midnight', False), ('emerald', False), ('dusk', False), ('paper', True)):
+                    self.window.settings_page.theme_buttons[key].click()
+                    self.assertEqual(current_theme_name(), key)
+                    self.assertEqual(current_palette()['light'], expected_light)
+                    saved = json.loads((self.root / 'annie_settings.json').read_text(encoding='utf-8'))
+                    self.assertEqual(saved['studio_theme'], key)
+        finally:
+            set_studio_theme(original, persist=False)
+
+    def test_app_icon_and_command_palette_work(self):
+        from annie.gui.design import studio_icon
+        icon = studio_icon()
+        self.assertFalse(icon.isNull())
+        self.assertFalse(self.window.windowIcon().isNull())
+        self.assertTrue(self.window.prayer_mini_card is not None)
+        called = []
+        dlg = meeting_window.CommandPaletteDialog([
+            ('Open Plan', 'Calendar', lambda: called.append('plan')),
+            ('Theme: Daylight Paper', 'Appearance', lambda: called.append('paper')),
+        ], self.window)
+        self.addCleanup(dlg.deleteLater)
+        dlg.query.setText('paper')
+        self.assertEqual(dlg.results.count(), 1)
+        dlg._run_selected()
+        self.assertEqual(called, ['paper'])

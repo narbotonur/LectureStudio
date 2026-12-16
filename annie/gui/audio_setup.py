@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QProgressBar,
                              QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from annie.audio_setup import MIC_TEST_SECONDS, SPEAKER_DOWNLOAD_BYTES, SetupCancelled, install_speaker_models
-from annie.gui.design import ACCENT, BACKGROUND, BORDER, RAISED, SURFACE, apply_theme, label, role
+from annie.gui.design import apply_theme, current_palette, label, role
 
 
 class SetupTask(QThread):
@@ -164,18 +164,19 @@ class AudioSetup(QDialog):
         buttons.addWidget(close)
         layout.addLayout(buttons)
         apply_theme(self)
+        pal = current_palette()
         self.tabs.setStyleSheet(f"""
-            QTabWidget::pane {{ border: 1px solid {BORDER}; background: {BACKGROUND}; border-radius: 8px; }}
+            QTabWidget::pane {{ border: 1px solid {pal['border']}; background: {pal['bg']}; border-radius: 10px; }}
         """)
         self.tabs.tabBar().setStyleSheet(f"""
-            QTabBar::tab {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 7px 13px;
-                border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 4px; }}
-            QTabBar::tab:selected {{ background: {RAISED}; color: {ACCENT}; }}
+            QTabBar::tab {{ background: {pal['surface']}; border: 1px solid {pal['border']}; padding: 7px 13px;
+                border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 4px; }}
+            QTabBar::tab:selected {{ background: {pal['raised']}; color: {pal['accent']}; }}
         """)
         progress_style = f"""
-            QProgressBar {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 4px;
+            QProgressBar {{ background: {pal['surface']}; border: 1px solid {pal['border']}; border-radius: 4px;
                 min-height: 9px; max-height: 9px; }}
-            QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+            QProgressBar::chunk {{ background: {pal['accent']}; border-radius: 3px; }}
         """
         self.input_level.setStyleSheet(progress_style)
         self.model_progress.setStyleSheet(progress_style)

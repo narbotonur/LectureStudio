@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                             QMenu, QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
                             QTimeEdit, QVBoxLayout, QWidget)
 
-from annie.gui.design import TEXT, apply_theme, label, role
+from annie.gui.design import apply_theme, current_palette, label, role
 from annie.habits import (ANCHOR_LABELS, DAY_NAMES, ROUTINES, HabitStore, TZ,
                          paused, progress_level, schedule_for, schedule_text, scheduled)
 
@@ -316,7 +316,7 @@ class HabitTrackerPage(QWidget):
         today_header.addWidget(label('Today’s check-in', 'section'), 1)
         self.edit_button = QPushButton('Edit selected')
         self.edit_button.clicked.connect(self._edit)
-        self.manage_button = QPushButton('More')
+        self.manage_button = QPushButton('Manage habit')
         menu = QMenu(self.manage_button)
         menu.addAction('Edit past check-in…', self._past_checkin)
         menu.addAction('Pause habit…', self._pause)
@@ -447,13 +447,14 @@ class HabitTrackerPage(QWidget):
                 self.week_table.setItem(row, column, item)
         self._refresh_actions()
         self.today_table.resizeRowsToContents()
+        fg = QColor(current_palette()['text'])
         for row in range(self.today_table.rowCount()):
             self.today_table.setRowHeight(row, max(56, self.today_table.rowHeight(row)))
             for column in range(4):
-                self.today_table.item(row, column).setForeground(QColor(TEXT))
+                self.today_table.item(row, column).setForeground(fg)
         for row in range(self.week_table.rowCount()):
             for column in range(self.week_table.columnCount()):
-                self.week_table.item(row, column).setForeground(QColor(TEXT))
+                self.week_table.item(row, column).setForeground(fg)
 
     def _checkin_widget(self, habit, value):
         if habit['kind'] == 'done':

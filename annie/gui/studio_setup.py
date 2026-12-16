@@ -160,7 +160,7 @@ class StudioSetup(QDialog):
         self.autostart = QCheckBox('Start the silent watcher at login (takes effect next login)')
         self.autostart.setChecked(enabled())
         content.addWidget(self.autostart)
-        self.feedback = label('You can change these settings later from More → Accounts & Setup.')
+        self.feedback = label('Find these options later in Settings → Accounts and setup.')
         self.feedback.setWordWrap(True)
         outer.addWidget(self.feedback)
         actions = QHBoxLayout()

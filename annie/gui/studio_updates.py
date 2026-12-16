@@ -7,7 +7,7 @@ from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit,
                             QVBoxLayout, QProgressBar, QMessageBox)
 
-from annie.gui.design import ACCENT, BORDER, STYLE, SURFACE, label, role
+from annie.gui.design import apply_theme, current_palette, label, role
 from annie.updates import RELEASES_URL, UpdateService, select_download
 from annie.version import VERSION
 from annie.update_download import DownloadService, installed_windows_directory, launch_windows_install
@@ -19,7 +19,7 @@ class UpdateDialog(QDialog):
         self.service = service
         self.downloads = downloads
         self.setWindowTitle('Lecture Studio · Updates')
-        self.setStyleSheet(STYLE)
+        apply_theme(self)
         self.resize(560, 490)
         self.setMinimumSize(380, 350)
         layout = QVBoxLayout(self)
@@ -41,10 +41,11 @@ class UpdateDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
+        pal = current_palette()
         self.progress.setStyleSheet(
-            f'QProgressBar {{ background: {SURFACE}; border: 1px solid {BORDER}; '
+            f'QProgressBar {{ background: {pal["surface"]}; border: 1px solid {pal["border"]}; '
             f'border-radius: 6px; text-align: center; min-height: 18px; }} '
-            f'QProgressBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}')
+            f'QProgressBar::chunk {{ background: {pal["accent"]}; border-radius: 5px; }}')
         layout.addWidget(self.progress)
         self.transfer_status = QLabel()
         self.transfer_status.setWordWrap(True)

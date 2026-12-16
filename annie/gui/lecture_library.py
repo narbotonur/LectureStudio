@@ -45,6 +45,7 @@ class LectureLibrary(QDialog):
         self.entries = sorted(library_entries(root), key=lambda entry: (
             entry[1].get('lecture_date') or '', entry[0].stat().st_mtime), reverse=True)
         buttons = QDialogButtonBox(QDialogButtonBox.Open | QDialogButtonBox.Cancel)
+        self.open_button = buttons.button(QDialogButtonBox.Open)
         buttons.accepted.connect(self._open)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -63,7 +64,11 @@ class LectureLibrary(QDialog):
             entry = QListWidgetItem(f'{title}\n{detail}' if detail else title)
             entry.setData(Qt.UserRole, (path, start))
             self.results.addItem(entry)
-        self.empty.setText('No lectures match this search.' if not self.results.count() else '')
+        self.open_button.setEnabled(bool(self.results.count()))
+        if not self.entries:
+            self.empty.setText('Your saved lectures will appear here. Record or import audio from Home to get started.')
+        else:
+            self.empty.setText('No lectures match this search.' if not self.results.count() else '')
         if self.results.count():
             self.results.setCurrentRow(0)
 
