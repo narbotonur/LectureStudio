@@ -12,10 +12,60 @@ from PyQt5.QtWidgets import (QWidget, QDialog, QLabel, QPushButton, QFrame, QVBo
 
 from annie.gui.design import apply_theme, UI_FONT, MONO_FONT
 from annie.desktop_pin import DesktopPin
-from annie.gui.prayer_card import build_card, paint_glass
-from annie.prayer_times import (PrayerStore, PrayerSettings, DISPLAY_TIMES, NAMES, MADHHABS,
+from annie.gui.prayer_card import PRAYER_ACCENTS, PrayerIcon, build_card, paint_glass
+from annie.prayer_times import (PrayerStore, PrayerSettings, DISPLAY_TIMES, PRAYERS, NAMES, MADHHABS,
                                METHODS, fetch_schedule, today_schedule, next_prayer,
                                local_now, refresh_due)
+
+_HIJRI_MONTHS = {
+    'muharram': 'Мухаррама',
+    'safar': 'Сафара',
+    'rabi al-awwal': 'Раби аль-авваль',
+    "rabi' al-awwal": 'Раби аль-авваль',
+    'rabi al-thani': 'Раби ас-сани',
+    "rabi' al-thani": 'Раби ас-сани',
+    'jumada al-awwal': 'Джумада аль-уля',
+    'jumada al-thani': 'Джумада ас-сания',
+    'rajab': 'Раджаба',
+    "sha'ban": 'Шаабана',
+    'shaban': 'Шаабана',
+    'ramadan': 'Рамадана',
+    'shawwal': 'Шавваля',
+    "dhu al-qi'dah": 'Зуль-каада',
+    'dhu al-hijjah': 'Зуль-хиджа',
+}
+_CITY_NAMES = {'astana': 'Астана', 'almaty': 'Алматы'}
+
+
+def _display_hijri(value):
+    lowered = value.casefold()
+    for month, localized in sorted(_HIJRI_MONTHS.items(), key=lambda item: len(item[0]), reverse=True):
+        index = lowered.find(month)
+        if index >= 0:
+            return value[:index] + localized + value[index + len(month):]
+    return value
+
+
+def _prayer_interval_progress(data, current, upcoming, now):
+    if not data or not current or not upcoming:
+        return None
+    when, name = upcoming
+    local = local_now(data, now)
+    prayer_day = when.astimezone(local.tzinfo).date()
+    if name == 'Fajr':
+        if prayer_day <= local.date():
+            return None
+        previous_name = 'Isha'
+    else:
+        if prayer_day != local.date():
+            return None
+        previous_name = PRAYERS[PRAYERS.index(name) - 1]
+    previous = datetime.fromisoformat(current['times'][previous_name])
+    duration = (when - previous).total_seconds()
+    elapsed = (now - previous).total_seconds()
+    if duration <= 0 or elapsed < 0:
+        return None
+    return min(1000, max(0, round(elapsed * 1000 / duration)))
 
 
 class PrayerSettingsDialog(QDialog):
@@ -139,12 +189,14 @@ class PrayerWidget(QWidget):
         self._drag = None
         self._animation = None
         self._error = ''
+        self._error_detail = ''
         self._next_attempt = 0
         self._network = start_network
         self._desktop = DesktopPin(self)
         self._pin_suspended = False
         self._pin_retry = 0
         self._pin_error = ''
+        self._progress_prayer = None
         self._update_flags()
         # Stable native painting in both Windows pin states. Layered Qt child
         # windows can disappear inside Explorer despite passing HWND checks.
@@ -227,6 +279,7 @@ class PrayerWidget(QWidget):
         self.hero_panel.setVisible(self.settings.compact)
         self.summary_countdown.setVisible(not self.settings.compact)
         self.at_label.setVisible(self.settings.compact)
+        self.method_label.setVisible(not self.settings.compact)
         width, height = (250, 230) if self.settings.compact else (480, 226)
         # Geometry animation gives the same gentle expansion as a notification.
         target = self.geometry()
@@ -328,6 +381,7 @@ class PrayerWidget(QWidget):
         self._generation += 1
         self.data = self.store.cache(self.settings)
         self._error = ''
+        self._error_detail = ''
         self._next_attempt = 0
         self._update_flags()
         self.pin_button.setChecked(self.settings.desktop_pinned)
@@ -351,16 +405,18 @@ class PrayerWidget(QWidget):
                 return
             self.data = data
             self._error = ''
+            self._error_detail = ''
             try:
                 self.store.save_cache(data)
             except OSError:
                 self._error = 'Время получено, но кэш не сохранён'
+                self._error_detail = 'Новые времена получены, но локальный кэш не сохранён.'
             self.tick()
 
         def failed(message):
             if not self._closing and generation == self._generation:
                 self._error = 'Обновление не удалось'
-                self.footer.setToolTip(message)
+                self._error_detail = message
                 self.tick()
 
         def finished():
@@ -383,50 +439,85 @@ class PrayerWidget(QWidget):
         now = now or datetime.now(timezone.utc)
         current = today_schedule(self.data, now)
         upcoming = next_prayer(self.data, now)
-        city = self.settings.city.split(',')[0] if self.settings.compact else self.settings.city
-        self.location.setText('Астана' if city.casefold() == 'astana' else city[:24])
+        city = self.settings.city.split(',', 1)[0].strip()
+        self.location.setText(_CITY_NAMES.get(city.casefold(), city[:24]))
         self.location.setToolTip(f'{self.settings.city}, {self.settings.country}')
-        self.hijri_label.setText(('☾  ' + current.get('hijri', '')) if current else '')
+        hijri = _display_hijri(current.get('hijri', '')) if current else ''
+        self.hijri_label.setText(('☾  ' + hijri) if hijri else '')
         if (self.settings.desktop_pinned and time.monotonic() >= self._pin_retry
                 and not self._desktop.attached):
             self._apply_pin()
+        tomorrow = False
         if upcoming:
             when, name = upcoming
             seconds = max(0, int(when.timestamp() - now.timestamp()))
             hours, remainder = divmod(seconds, 3600)
             minutes, seconds = divmod(remainder, 60)
             genitive = {'Fajr': 'Фаджра', 'Dhuhr': 'Зухра', 'Asr': 'Асра', 'Maghrib': 'Магриба', 'Isha': 'Иша'}
-            self.next_label.setText(f'До {genitive[name]}')
-            tomorrow = when.astimezone(local_now(self.data, now).tzinfo).date() > local_now(self.data, now).date()
+            local = local_now(self.data, now)
+            tomorrow = when.astimezone(local.tzinfo).date() > local.date()
+            self.next_label.setText(f'До {genitive[name]}' + (' · завтра' if tomorrow else ''))
             self.at_label.setText(('Завтра в ' if tomorrow else 'Сегодня в ') + when.strftime('%H:%M'))
             self.countdown.setText(f'{hours:02}:{minutes:02}:{seconds:02}')
             self.hero_icon.set_prayer(name)
+            self.next_dot.setStyleSheet(
+                f'background-color: {PRAYER_ACCENTS[name]}; border: none; border-radius: 4px;')
         else:
             self.next_label.setText('Нужно обновление' if self.settings.city else 'Выбрать город')
             self.at_label.setText('Нет актуального расписания')
             self.countdown.setText('—:—:—')
+            self.next_dot.setStyleSheet(
+                'background-color: #A6B4C7; border: none; border-radius: 4px;')
         self.summary_countdown.setText(self.countdown.text())
+        progress = _prayer_interval_progress(self.data, current, upcoming, now)
+        if progress is None:
+            self.progress_bar.hide()
+        else:
+            if self._progress_prayer != name:
+                accent = PRAYER_ACCENTS[name]
+                self.progress_bar.setStyleSheet(
+                    'QProgressBar#prayerProgress { background: rgba(255,255,255,36); '
+                    'border: none; border-radius: 3px; } '
+                    f'QProgressBar#prayerProgress::chunk {{ background: {accent}; border-radius: 3px; }}')
+                self._progress_prayer = name
+            self.progress_bar.setValue(progress)
+            self.progress_bar.show()
         for name, (tile, label) in self.tiles.items():
-            label.setText(datetime.fromisoformat(current['times'][name]).strftime('%H:%M') if current else '—:—')
-            active = bool(upcoming and upcoming[1] == name and current
-                          and current['times'][name] == upcoming[0].isoformat())
-            if tile.property('next') != active:
+            active = bool(upcoming and upcoming[1] == name and current)
+            scheduled = datetime.fromisoformat(current['times'][name]) if current else None
+            shown_time = upcoming[0] if active and tomorrow else scheduled
+            label.setText(shown_time.strftime('%H:%M') if shown_time else '—:—')
+            past = bool(shown_time and shown_time <= now)
+            if tile.property('next') != active or tile.property('past') != past:
                 tile.setProperty('next', active)
+                tile.setProperty('past', past)
                 tile.style().unpolish(tile)
                 tile.style().polish(tile)
+            icon = tile.findChild(PrayerIcon)
+            icon.set_state(active, past and not active)
         if current:
             method = METHODS[self.settings.method].split(' · ')[0]
-            footer = f'{MADHHABS[self.settings.madhhab]} · {method} · AlAdhan'
-            self.footer.setToolTip(f"{current['date']} · {self.data['timezone']}\nХиджра (расчёт): {current.get('hijri', '')}\n"
-                                   'Расчётные времена. Сверьте с местной мечетью.')
+            self.method_label.setText(f'{MADHHABS[self.settings.madhhab]} · {method}')
+            details = f'{MADHHABS[self.settings.madhhab]} · {METHODS[self.settings.method]} · AlAdhan'
             if any(self.settings.adjustments.values()):
-                footer += ' · с поправками'
+                details += ' · с поправками'
+            self.method_label.setToolTip(
+                f'{details}\n{current["date"]} · {self.data["timezone"]}\n'
+                'Расчётный источник; сверяйте время с местной мечетью.')
+            self.footer.setToolTip(self.method_label.toolTip())
+            footer = 'Расчётное расписание · Сверяйте время с местной мечетью'
         else:
+            self.method_label.clear()
+            self.method_label.setToolTip('')
+            self.footer.setToolTip('')
             footer = 'Укажите город и страну в настройках' if not self.settings.city else 'Нет данных на сегодня'
         if self._error:
-            footer += ' · ' + self._error + ('; сохранённые данные' if current else '')
+            footer = (self._error + ' · показаны сохранённые данные'
+                      if current and self._error == 'Обновление не удалось' else self._error)
+            if self._error_detail:
+                self.footer.setToolTip(self._error_detail)
         elif self._worker:
-            footer += ' · обновление…'
+            footer = 'Обновление расписания…' if current else 'Загрузка расписания…'
         if self._pin_error:
             footer += ' · не закреплён'
             self.pin_button.setToolTip(self._pin_error)

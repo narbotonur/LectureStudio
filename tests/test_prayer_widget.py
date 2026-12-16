@@ -212,6 +212,29 @@ class PrayerWidgetTests(unittest.TestCase):
         self.assertEqual(self.widget.tiles['Asr'][1].text(), '16:35')
         self.assertTrue(self.widget.tiles['Asr'][0].property('next'))
         self.assertEqual(len(self.widget.tiles), 6)
+        self.assertIn('Раби ас-сани', self.widget.hijri_label.text())
+        self.assertEqual(self.widget.method_label.text(), 'Ханафитский · Karachi')
+
+    def test_interval_progress_and_past_prayers_are_highlighted(self):
+        from annie.gui.prayer_card import PrayerIcon
+        self.assertEqual(self.widget.progress_bar.value(), 642)
+        self.assertTrue(self.widget.progress_bar.isVisible())
+        self.assertTrue(self.widget.tiles['Asr'][0].findChild(PrayerIcon)._active)
+        self.assertTrue(self.widget.tiles['Sunrise'][0].findChild(PrayerIcon)._dimmed)
+
+    def test_progress_waits_until_previous_prayer_is_available(self):
+        before_fajr = datetime(2026, 9, 12, 22, 0, tzinfo=timezone.utc)
+        self.widget.tick(before_fajr)
+        self.assertEqual(self.widget.next_label.text(), 'До Фаджра')
+        self.assertFalse(self.widget.progress_bar.isVisible())
+
+    def test_next_day_fajr_progress_uses_todays_isha(self):
+        after_isha = datetime(2026, 9, 12, 18, 0, tzinfo=timezone.utc)
+        self.widget.tick(after_isha)
+        self.assertEqual(self.widget.next_label.text(), 'До Фаджра · завтра')
+        self.assertTrue(self.widget.tiles['Fajr'][0].property('next'))
+        self.assertEqual(self.widget.tiles['Fajr'][1].text(), '04:00')
+        self.assertEqual(self.widget.progress_bar.value(), 333)
 
     def test_compact_mode_animates_and_persists(self):
         self.widget.toggle_size()
@@ -310,6 +333,7 @@ class PrayerWidgetTests(unittest.TestCase):
         self.assertEqual(self.widget.data, original)
         self.assertEqual(self.widget.tiles['Asr'][1].text(), '16:35')
         self.assertIn('Обновление не удалось', self.widget.footer.text())
+        self.assertIn('offline', self.widget.footer.toolTip())
 
     def test_cached_day_does_not_make_repeated_network_requests(self):
         with patch('annie.gui.prayer_widget.refresh_due', return_value=False), \
