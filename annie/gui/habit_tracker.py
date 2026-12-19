@@ -2,24 +2,26 @@
 import datetime as dt
 
 from PyQt5.QtCore import QDate, QTime, Qt, pyqtSignal
-from PyQt5.QtGui import QColor
-from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
-                            QDateEdit, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame,
-                            QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
-                            QMenu, QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
-                            QTimeEdit, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog,
+                             QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame,
+                             QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
+                             QMessageBox, QProgressBar, QPushButton, QScrollArea,
+                             QSizePolicy, QTimeEdit, QVBoxLayout, QWidget)
 
+from annie.gui.animations import (GlassInteractiveFrame, animate_dialog_in,
+                                  animate_height, animate_progress)
 from annie.gui.design import apply_theme, current_palette, label, role
 from annie.habits import (ANCHOR_LABELS, DAY_NAMES, ROUTINES, HabitStore, TZ,
-                         paused, progress_level, schedule_for, schedule_text, scheduled)
+                          paused, progress_level, schedule_for, schedule_text, scheduled)
 
 
-def _metric(title):
-    card = role(QFrame(), 'panel')
+def _metric(title, card_role='panel', val_role='section'):
+    card = role(QFrame(), card_role)
     box = QVBoxLayout(card)
     box.setContentsMargins(14, 10, 14, 10)
+    box.setSpacing(2)
     box.addWidget(label(title, 'muted'))
-    value = label('—', 'section')
+    value = label('—', val_role)
     box.addWidget(value)
     return card, value
 
@@ -29,6 +31,14 @@ def _date_edit(day):
     field.setCalendarPopup(True)
     field.setDisplayFormat('yyyy-MM-dd')
     return field
+
+
+def _plain_label(text, kind=''):
+    lbl = label(text, kind)
+    lbl.setTextFormat(Qt.PlainText)
+    lbl.setWordWrap(True)
+    lbl.setMinimumWidth(0)
+    return lbl
 
 
 class HabitDialog(QDialog):
@@ -135,6 +145,10 @@ class HabitDialog(QDialog):
         self.resize(min(500, available.width() - 28), min(665, available.height() - 48))
         apply_theme(self)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _kind_changed(self):
         kind = self.kind.currentData()
         self.target.setEnabled(kind != 'done')
@@ -203,6 +217,10 @@ class CheckInDialog(QDialog):
         self._load_day()
         apply_theme(self)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _load_day(self):
         day = self.when.date().toPyDate()
         try:
@@ -228,7 +246,7 @@ class CheckInDialog(QDialog):
 
 
 class CompactRoutineWidget(QWidget):
-    """Quick check-ins shared by the Today workspace and the full habit manager."""
+    """Calm Glass routine cards shared by Today and Studio Home quick check-ins."""
     changed = pyqtSignal()
 
     def __init__(self, parent=None, store=None):
@@ -236,14 +254,17 @@ class CompactRoutineWidget(QWidget):
         self.store = store or HabitStore()
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(6)
+        self.box.setSpacing(8)
         self.reload()
 
     def reload(self):
         while self.box.count():
             item = self.box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
         self.today = dt.datetime.now(TZ).date()
         self.groups = self.store.today_routines(self.today)
         populated = False
@@ -251,26 +272,68 @@ class CompactRoutineWidget(QWidget):
             if not habits:
                 continue
             populated = True
-            self.box.addWidget(label(group.title(), 'eyebrow'))
+            self.box.addWidget(label(group.upper(), 'eyebrow'))
             for habit in habits:
-                row = QWidget()
-                line = QHBoxLayout(row)
-                line.setContentsMargins(0, 0, 0, 0)
-                text = f"{habit['name']} · {habit['value']:g}/{habit['target']:g} {habit['unit']}"
-                if habit['anchor']:
-                    text += ' · ' + ANCHOR_LABELS[habit['anchor']]
-                name = label(text)
-                name.setWordWrap(True)
-                line.addWidget(name, 1)
+                card = GlassInteractiveFrame(radius=12.0)
+                role(card, 'insetCard')
+                card_box = QVBoxLayout(card)
+                card_box.setContentsMargins(12, 9, 12, 9)
+                card_box.setSpacing(6)
+
+                top = QHBoxLayout()
+                top.setSpacing(8)
+                copy = QVBoxLayout()
+                copy.setSpacing(1)
+                copy.addWidget(_plain_label(habit['name'], 'section'))
+
+                val = float(habit.get('value') or 0.0)
+                target = max(1.0, float(habit.get('target') or 1.0))
+                min_target = float(habit.get('minimum_target') or target)
+                unit = (habit.get('unit') or '').strip()
+                anchor = ANCHOR_LABELS.get(habit.get('anchor') or '', '').strip()
+                meta_parts = []
+                if anchor:
+                    meta_parts.append(anchor)
+                if habit['kind'] == 'done':
+                    meta_parts.append('Daily check-in')
+                else:
+                    meta_parts.append(f"min {min_target:g}{(' ' + unit) if unit else ''}")
+                copy.addWidget(_plain_label(' · '.join(meta_parts), 'muted'))
+                top.addLayout(copy, 1)
+
                 amount = 5 if habit['kind'] == 'minutes' else 1
                 done = habit['kind'] == 'done'
-                action = QPushButton(('Undo' if habit['value'] else 'Done') if done else f'+{amount:g}')
-                action.setAccessibleName(f"{habit['name']}: {action.text()}")
+                met_min = val >= min_target
+                btn_label = ('Undo' if val else 'Done') if done else f"+{amount:g}{(' ' + unit) if unit else ''}"
+                action = role(QPushButton(btn_label.replace('&', '&&')), 'pillSuccess' if met_min else 'pillAccent')
+                action.setFixedHeight(28)
+                action.setCursor(Qt.PointingHandCursor)
+                action.setAccessibleName(f"{habit['name']}: {btn_label}")
                 action.clicked.connect(lambda checked=False, h=habit, a=amount: self._checkin(h, a))
-                line.addWidget(action)
-                self.box.addWidget(row)
+                top.addWidget(action)
+                card_box.addLayout(top)
+
+                bar_row = QHBoxLayout()
+                bar_row.setSpacing(8)
+                bar = role(QProgressBar(), 'routineProgress')
+                bar.setProperty('met', met_min)
+                bar.setRange(0, 100)
+                pct = 100 if (done and val > 0) else min(100, int(round(100.0 * val / target)))
+                bar.setValue(pct)
+                bar.setTextVisible(False)
+                bar.setFixedHeight(5)
+                bar_row.addWidget(bar, 1)
+                ratio_txt = ('1/1' if val > 0 else '0/1') if done else f"{val:g}/{target:g}"
+                bar_row.addWidget(_plain_label(ratio_txt, 'muted'))
+                card_box.addLayout(bar_row)
+
+                self.box.addWidget(card)
         if not populated:
-            self.box.addWidget(label('No routines planned today. Add habits from Manage routines.'))
+            empty = role(QFrame(), 'insetCard')
+            eb = QVBoxLayout(empty)
+            eb.setContentsMargins(12, 10, 12, 10)
+            eb.addWidget(_plain_label('No routines planned today. Add habits from Manage routines.', 'muted'))
+            self.box.addWidget(empty)
 
     def _checkin(self, habit, amount):
         try:
@@ -286,37 +349,52 @@ class CompactRoutineWidget(QWidget):
 
 class HabitTrackerPage(QWidget):
     changed = pyqtSignal()
+
     def __init__(self, parent=None, store=None):
         super().__init__(parent)
         self.store = store or HabitStore()
         self.today = dt.datetime.now(TZ).date()
         self._week = None
+        self._selected_id = None
+        self._cards_by_id = {}
+        self._progress_bars = {}
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 6, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 2, 6, 8)
+        layout.setSpacing(12)
+
         heading = QHBoxLayout()
         titles = QVBoxLayout()
+        titles.setSpacing(2)
         titles.addWidget(label('Routines', 'title'))
-        subtitle = label('Keep a minimum for busy days and a normal goal for steady progress.')
+        subtitle = label('Keep a minimum for busy days and a normal goal for steady progress.', 'muted')
         subtitle.setWordWrap(True)
         titles.addWidget(subtitle)
         heading.addLayout(titles, 1)
         self.add_button = role(QPushButton('+ Add habit'), 'primary')
+        self.add_button.setFixedHeight(36)
+        self.add_button.setCursor(Qt.PointingHandCursor)
         self.add_button.clicked.connect(self._add)
         heading.addWidget(self.add_button)
         layout.addLayout(heading)
+
         stats = QHBoxLayout()
-        self.today_card, self.today_value = _metric('Minimum met today')
-        self.week_card, self.week_value = _metric('Normal goal met today')
-        self.count_card, self.count_value = _metric('Active habits')
+        stats.setSpacing(10)
+        self.today_card, self.today_value = _metric('Minimum met today', 'kpiSuccessCard', 'kpiSuccessVal')
+        self.week_card, self.week_value = _metric('Normal goal met today', 'kpiAccentCard', 'kpiAccentVal')
+        self.count_card, self.count_value = _metric('Active habits', 'panel', 'section')
         for card in (self.today_card, self.week_card, self.count_card):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
+
         today_header = QHBoxLayout()
+        today_header.setSpacing(8)
         today_header.addWidget(label('Today’s check-in', 'section'), 1)
-        self.edit_button = QPushButton('Edit selected')
+        self.edit_button = role(QPushButton('Edit selected'), 'quiet')
+        self.edit_button.setFixedHeight(32)
         self.edit_button.clicked.connect(self._edit)
-        self.manage_button = QPushButton('Manage habit')
+        self.manage_button = role(QPushButton('Manage habit'), 'quiet')
+        self.manage_button.setFixedHeight(32)
         menu = QMenu(self.manage_button)
         menu.addAction('Edit past check-in…', self._past_checkin)
         menu.addAction('Pause habit…', self._pause)
@@ -327,53 +405,59 @@ class HabitTrackerPage(QWidget):
         today_header.addWidget(self.edit_button)
         today_header.addWidget(self.manage_button)
         layout.addLayout(today_header)
-        self.today_table = QTableWidget(0, 5)
-        self.today_table.setHorizontalHeaderLabels(['Habit', 'Routine', 'Goals', 'Today', 'Check in'])
-        self.today_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.today_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.today_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.today_table.setTextElideMode(Qt.ElideNone)
-        self.today_table.setWordWrap(True)
-        self.today_table.doubleClicked.connect(self._edit)
-        self.today_table.itemSelectionChanged.connect(self._refresh_actions)
-        self.today_table.verticalHeader().hide()
-        self.today_table.verticalHeader().setDefaultSectionSize(44)
-        header = self.today_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.Interactive)
-        self.today_table.setColumnWidth(2, 122)
-        self.today_table.setColumnWidth(4, 160)
-        self.today_table.setMinimumHeight(160)
-        layout.addWidget(self.today_table, 1)
-        self.week_toggle = QPushButton('Show this week')
+
+        self._cards_host = QWidget()
+        self._cards_host.setObjectName('homeContent')
+        self._cards_grid = QGridLayout(self._cards_host)
+        self._cards_grid.setContentsMargins(0, 0, 2, 0)
+        self._cards_grid.setSpacing(10)
+        layout.addWidget(self._cards_host)
+
+        self.week_toggle = role(QPushButton('Show this week ▾'), 'quiet')
         self.week_toggle.setCheckable(True)
+        self.week_toggle.setFixedHeight(34)
+        self.week_toggle.setCursor(Qt.PointingHandCursor)
         layout.addWidget(self.week_toggle)
-        self.week_table = QTableWidget(0, 8)
-        self.week_table.setHorizontalHeaderLabels(['Habit', *DAY_NAMES])
-        self.week_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.week_table.setSelectionMode(QAbstractItemView.NoSelection)
-        self.week_table.verticalHeader().hide()
-        self.week_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in range(1, 8):
-            self.week_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
-        self.week_table.setMinimumHeight(135)
-        self.week_table.setVisible(False)
-        self.week_toggle.toggled.connect(self.week_table.setVisible)
-        self.week_toggle.toggled.connect(lambda checked: self.week_toggle.setText('Hide this week' if checked else 'Show this week'))
-        layout.addWidget(self.week_table, 1)
-        self.feedback = label('Progress is saved locally on this laptop.')
+
+        self.week_panel = role(QFrame(), 'toolGroup')
+        self.week_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.week_panel.setMaximumHeight(0)
+        self.week_panel.setVisible(False)
+        self._week_layout = QVBoxLayout(self.week_panel)
+        self._week_layout.setContentsMargins(14, 12, 14, 12)
+        self._week_layout.setSpacing(6)
+        self._week_grid = QGridLayout()
+        self._week_grid.setSpacing(6)
+        self._week_layout.addLayout(self._week_grid)
+        layout.addWidget(self.week_panel)
+
+        self.week_toggle.toggled.connect(self._toggle_week_panel)
+
+        self.feedback = label('Progress is saved locally on this laptop.', 'muted')
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
         self.reload()
 
+    def _toggle_week_panel(self, checked):
+        self.week_toggle.setText('Hide this week ▴' if checked else 'Show this week ▾')
+        if checked:
+            self.week_panel.setMinimumHeight(0)
+            self.week_panel.setMaximumHeight(16777215)
+            self.week_panel.setVisible(True)
+            self.week_panel.adjustSize()
+            target_h = max(140, min(320, self.week_panel.sizeHint().height()))
+            self.week_panel.setMaximumHeight(0)
+            animate_height(self.week_panel, target_h, duration=210,
+                           on_done=lambda: (self.week_panel.setMinimumHeight(0), self.week_panel.setMaximumHeight(16777215)))
+        else:
+            animate_height(self.week_panel, 0, duration=180,
+                           on_done=lambda: self.week_panel.setVisible(False))
+
     @staticmethod
     def _goal(habit):
         if habit['kind'] == 'done':
-            return 'Done'
-        return (f"Min {habit['minimum_target']:g} · Goal {habit['target']:g}\n"
+            return 'Daily done target'
+        return (f"Min {habit['minimum_target']:g} · Goal {habit['target']:g} · "
                 f"Ideal {habit['ideal_target']:g} {habit['unit']}")
 
     @staticmethod
@@ -382,10 +466,219 @@ class HabitTrackerPage(QWidget):
             return 'Done' if value else 'Not done'
         return f"{value:g} {habit['unit']} · {progress_level(habit, value)}"
 
+    def _rebuild_cards_grid(self):
+        habits = self._week['habits'] if self._week else []
+        while self._cards_grid.count():
+            item = self._cards_grid.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._cards_by_id = {}
+        self._progress_bars = {}
+
+        if not habits:
+            empty = role(QFrame(), 'panel')
+            eb = QVBoxLayout(empty)
+            eb.setContentsMargins(18, 22, 18, 22)
+            eb.setSpacing(8)
+            eb.addWidget(_plain_label('No habits tracked yet.', 'section'))
+            eb.addWidget(_plain_label('Create your first daily routine to track quiet mornings, study drills, or reading goals.', 'muted'))
+            add_btn = role(QPushButton('+ Create first habit'), 'primary')
+            add_btn.setFixedWidth(180)
+            add_btn.clicked.connect(self._add)
+            eb.addWidget(add_btn)
+            self._cards_grid.addWidget(empty, 0, 0)
+            return
+
+        cols = 1 if self.width() < 680 else 2
+        for c in range(cols):
+            self._cards_grid.setColumnStretch(c, 1)
+
+        for idx, habit in enumerate(habits):
+            hid = habit['id']
+            value = float(habit['values'].get(self.today, 0.0))
+            is_planned = scheduled(habit, self.today)
+            is_paused = paused(habit, self.today)
+            min_t = float(habit.get('minimum_target') or habit['target'] or 1.0)
+            target = max(1.0, float(habit['target'] or 1.0))
+            met_min = value >= min_t
+            met_goal = value >= target
+            is_sel = (hid == self._selected_id)
+
+            card = GlassInteractiveFrame(clickable=True, radius=14.0)
+            role(card, 'routineCardDone' if met_min else 'routineCard')
+            card.setProperty('selected', is_sel)
+            card.clicked.connect(lambda h_id=hid: self._select_habit(h_id))
+            card.double_clicked.connect(lambda h_id=hid: (self._select_habit(h_id), self._edit()))
+            box = QVBoxLayout(card)
+            box.setContentsMargins(14, 12, 14, 12)
+            box.setSpacing(8)
+
+            top = QHBoxLayout()
+            top.setSpacing(8)
+            title_col = QVBoxLayout()
+            title_col.setSpacing(2)
+            title_col.addWidget(_plain_label(habit['name'], 'section'))
+            r_parts = [habit['routine'].title()]
+            if habit.get('anchor'):
+                r_parts.append(ANCHOR_LABELS[habit['anchor']])
+            days_mask, _ = schedule_for(habit, self.today)
+            r_parts.append(schedule_text(days_mask))
+            title_col.addWidget(_plain_label(' · '.join(r_parts), 'muted'))
+            top.addLayout(title_col, 1)
+
+            if is_paused:
+                badge = role(QLabel('Paused'), 'pillMuted')
+            elif not is_planned:
+                badge = role(QLabel('Off today'), 'pillMuted')
+            elif value >= float(habit.get('ideal_target') or target):
+                badge = role(QLabel('Ideal ✓'), 'pillSuccess')
+            elif met_goal:
+                badge = role(QLabel('Goal ✓'), 'pillSuccess')
+            elif met_min:
+                badge = role(QLabel('Min ✓'), 'pillSuccess')
+            else:
+                badge = role(QLabel('Pending'), 'pillWarn')
+            top.addWidget(badge, 0, Qt.AlignTop)
+            box.addLayout(top)
+
+            bar_row = QHBoxLayout()
+            bar_row.setSpacing(8)
+            bar = role(QProgressBar(), 'routineProgress')
+            bar.setProperty('met', met_min)
+            bar.setRange(0, 100)
+            pct = 100 if (habit['kind'] == 'done' and value > 0) else min(100, int(round(100.0 * value / target)))
+            bar.setValue(pct)
+            bar.setTextVisible(False)
+            bar.setFixedHeight(6)
+            bar_row.addWidget(bar, 1)
+            progress_txt = ('1 / 1' if value > 0 else '0 / 1') if habit['kind'] == 'done' else f"{value:g} / {target:g} {habit['unit']}"
+            bar_row.addWidget(_plain_label(progress_txt, 'muted'))
+            box.addLayout(bar_row)
+            self._progress_bars[hid] = bar
+
+            box.addWidget(_plain_label(self._goal(habit), 'muted'))
+
+            act_row = QHBoxLayout()
+            act_row.setSpacing(6)
+            if is_planned:
+                if habit['kind'] == 'done':
+                    quick = role(QPushButton('Undo' if value else 'Mark done'), 'pillSuccess' if value else 'pillAccent')
+                    quick.setFixedHeight(28)
+                    quick.setCursor(Qt.PointingHandCursor)
+                    quick.clicked.connect(lambda checked=False, h=habit, v=value: (
+                        self._select_habit(h['id']),
+                        self._save_progress(h, 0 if v else 1),
+                    ))
+                    act_row.addWidget(quick)
+                else:
+                    inc = 5 if habit['kind'] == 'minutes' else 1
+                    quick = role(QPushButton(f"+{inc:g} {habit['unit']}".strip()), 'pillSuccess' if met_min else 'pillAccent')
+                    quick.setFixedHeight(28)
+                    quick.setCursor(Qt.PointingHandCursor)
+                    quick.setAccessibleName(f"Add {inc:g} {habit['unit']} to {habit['name']}")
+                    quick.clicked.connect(lambda checked=False, h=habit, a=inc: (
+                        self._select_habit(h['id']),
+                        self._increment(h, a),
+                    ))
+                    set_btn = role(QPushButton('Set…'), 'chip')
+                    set_btn.setFixedHeight(28)
+                    set_btn.setCursor(Qt.PointingHandCursor)
+                    set_btn.setAccessibleName(f"Set progress for {habit['name']}")
+                    set_btn.clicked.connect(lambda checked=False, h=habit: (
+                        self._select_habit(h['id']),
+                        self._edit_checkin(h, self.today),
+                    ))
+                    act_row.addWidget(quick)
+                    act_row.addWidget(set_btn)
+            else:
+                off = role(QPushButton('Paused' if is_paused else 'Not planned'), 'quiet')
+                off.setEnabled(False)
+                off.setFixedHeight(28)
+                act_row.addWidget(off)
+
+            act_row.addStretch(1)
+            edit_one = role(QPushButton('Edit'), 'quiet')
+            edit_one.setFixedHeight(28)
+            edit_one.setCursor(Qt.PointingHandCursor)
+            edit_one.clicked.connect(lambda checked=False, h_id=hid: (self._select_habit(h_id), self._edit()))
+            act_row.addWidget(edit_one)
+            box.addLayout(act_row)
+
+            self._cards_by_id[hid] = card
+            self._cards_grid.addWidget(card, idx // cols, idx % cols)
+
+        row_after = (len(habits) + cols - 1) // cols
+        self._cards_grid.setRowStretch(row_after, 1)
+
+    def _rebuild_week_matrix(self):
+        while self._week_grid.count():
+            item = self._week_grid.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        habits = self._week['habits'] if self._week else []
+        days = self._week['days'] if self._week else []
+        self._week_grid.setColumnStretch(0, 2)
+        for col in range(1, 8):
+            self._week_grid.setColumnStretch(col, 1)
+
+        head_habit = label('Habit', 'eyebrow')
+        self._week_grid.addWidget(head_habit, 0, 0)
+        for col, name in enumerate(DAY_NAMES, 1):
+            is_today = (col - 1 < len(days) and days[col - 1] == self.today)
+            day_lbl = label(name, 'pillAccent' if is_today else 'eyebrow')
+            day_lbl.setAlignment(Qt.AlignCenter)
+            self._week_grid.addWidget(day_lbl, 0, col, Qt.AlignCenter)
+
+        for r, habit in enumerate(habits, 1):
+            name_lbl = _plain_label(habit['name'], 'section')
+            self._week_grid.addWidget(name_lbl, r, 0)
+            for col, day in enumerate(days, 1):
+                if day < habit['created_day'] or not scheduled(habit, day):
+                    value = habit['values'].get(day, 0)
+                    text = '✓' if value else '—'
+                    pill_role = 'pillSuccess' if value else 'pillMuted'
+                elif day > self.today:
+                    text = '○'
+                    pill_role = 'pillMuted'
+                else:
+                    value = habit['values'].get(day, 0)
+                    ratio = min(1.0, value / max(1.0, habit['target']))
+                    if ratio >= 1.0:
+                        text = '✓'
+                        pill_role = 'pillSuccess'
+                    elif value > 0:
+                        text = f'{ratio * 100:.0f}%'
+                        pill_role = 'pillAccent'
+                    else:
+                        text = '·'
+                        pill_role = 'pillWarn'
+                cell = role(QLabel(text), pill_role)
+                cell.setAlignment(Qt.AlignCenter)
+                cell.setFixedSize(40, 24)
+                self._week_grid.addWidget(cell, r, col, Qt.AlignCenter)
+
+    def _select_habit(self, habit_id):
+        if self._selected_id == habit_id:
+            return
+        self._selected_id = habit_id
+        for hid, card in self._cards_by_id.items():
+            sel = (hid == habit_id)
+            if card.property('selected') != sel:
+                card.setProperty('selected', sel)
+                card.style().unpolish(card)
+                card.style().polish(card)
+                card.update()
+        self._refresh_actions()
+
     def reload(self, select_id=None):
-        current_row = self.today_table.currentRow()
-        if select_id is None and self._week and 0 <= current_row < len(self._week['habits']):
-            select_id = self._week['habits'][current_row]['id']
+        if select_id is not None:
+            self._selected_id = select_id
         self.today = dt.datetime.now(TZ).date()
         self._week = self.store.week(self.today)
         habits = sorted(self._week['habits'], key=lambda h: (ROUTINES.index(h['routine']),
@@ -397,90 +690,24 @@ class HabitTrackerPage(QWidget):
         self.today_value.setText(f'{minimum} / {len(due)}' if due else 'Free day')
         self.week_value.setText(f'{normal} / {len(due)}' if due else '—')
         self.count_value.setText(str(len(habits)))
-        self.today_table.setRowCount(0)
-        selected_row = -1
-        for row, habit in enumerate(habits):
-            self.today_table.insertRow(row)
-            item = QTableWidgetItem(habit['name'])
-            item.setToolTip(habit['name'])
-            self.today_table.setItem(row, 0, item)
-            routine = habit['routine'].title()
-            if habit['anchor']:
-                routine += '\n' + ANCHOR_LABELS[habit['anchor']]
-            self.today_table.setItem(row, 1, QTableWidgetItem(routine))
-            goal = QTableWidgetItem(self._goal(habit))
-            days, _ = schedule_for(habit, self.today)
-            goal.setToolTip(f"Minimum / normal / ideal. {schedule_text(days)}. Reserve {habit['duration_minutes']:g} min.")
-            self.today_table.setItem(row, 2, goal)
-            value = habit['values'].get(self.today, 0)
-            self.today_table.setItem(row, 3, QTableWidgetItem(self._value(habit, value)))
-            if scheduled(habit, self.today):
-                self.today_table.setCellWidget(row, 4, self._checkin_widget(habit, value))
-            else:
-                off = QPushButton('Paused' if paused(habit, self.today) else 'Not planned')
-                off.setEnabled(False)
-                self.today_table.setCellWidget(row, 4, off)
-            if habit['id'] == select_id:
-                selected_row = row
-        if habits:
-            self.today_table.selectRow(selected_row if selected_row >= 0 else 0)
-        self.week_table.setRowCount(len(habits))
-        for row, habit in enumerate(habits):
-            self.week_table.setItem(row, 0, QTableWidgetItem(habit['name']))
-            for column, day in enumerate(self._week['days'], 1):
-                if day < habit['created_day'] or not scheduled(habit, day):
-                    value = habit['values'].get(day, 0)
-                    text = self._value(habit, value) if value else '—'
-                elif day > self.today:
-                    text = '○'
-                else:
-                    value = habit['values'].get(day, 0)
-                    ratio = min(1, value / habit['target'])
-                    if ratio >= 1:
-                        text = '✓'
-                    elif value:
-                        text = f'{ratio * 100:.0f}%'
-                    else:
-                        text = '·'
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignCenter)
-                self.week_table.setItem(row, column, item)
-        self._refresh_actions()
-        self.today_table.resizeRowsToContents()
-        fg = QColor(current_palette()['text'])
-        for row in range(self.today_table.rowCount()):
-            self.today_table.setRowHeight(row, max(56, self.today_table.rowHeight(row)))
-            for column in range(4):
-                self.today_table.item(row, column).setForeground(fg)
-        for row in range(self.week_table.rowCount()):
-            for column in range(self.week_table.columnCount()):
-                self.week_table.item(row, column).setForeground(fg)
 
-    def _checkin_widget(self, habit, value):
-        if habit['kind'] == 'done':
-            button = QPushButton('Undo' if value else 'Mark done')
-            button.clicked.connect(lambda checked=False, h=habit, v=value:
-                                   self._save_progress(h, 0 if v else 1))
-            return button
-        holder = QWidget()
-        box = QHBoxLayout(holder)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(4)
-        increment = 5 if habit['kind'] == 'minutes' else 1
-        quick = QPushButton(f'+{increment:g}')
-        quick.setAccessibleName(f"Add {increment:g} {habit['unit']} to {habit['name']}")
-        quick.clicked.connect(lambda checked=False, h=habit, a=increment: self._increment(h, a))
-        save = QPushButton('Set…')
-        save.setAccessibleName(f"Set progress for {habit['name']}")
-        save.clicked.connect(lambda checked=False, h=habit: self._edit_checkin(h, self.today))
-        box.addWidget(quick)
-        box.addWidget(save)
-        return holder
+        valid_ids = {h['id'] for h in habits}
+        if self._selected_id not in valid_ids:
+            self._selected_id = habits[0]['id'] if habits else None
+
+        self._rebuild_cards_grid()
+        self._rebuild_week_matrix()
+        self._refresh_actions()
 
     def _increment(self, habit, amount):
         try:
             self.store.increment_progress(habit['id'], self.today, amount)
             self.reload(habit['id'])
+            bar = self._progress_bars.get(habit['id'])
+            if bar is not None:
+                val = bar.value()
+                bar.setValue(max(0, val - 12))
+                animate_progress(bar, val)
             self.changed.emit()
         except ValueError as exc:
             self.feedback.setText(str(exc))
@@ -495,15 +722,19 @@ class HabitTrackerPage(QWidget):
             self.feedback.setText(str(exc))
 
     def _selected(self):
-        row = self.today_table.currentRow()
         habits = self._week['habits'] if self._week else []
-        return habits[row] if 0 <= row < len(habits) else None
+        for habit in habits:
+            if habit['id'] == self._selected_id:
+                return habit
+        return habits[0] if habits else None
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, 'today_table'):
-            self.today_table.setColumnHidden(1, event.size().width() < 620)
-            self.today_table.resizeRowsToContents()
+        if self._week and hasattr(self, '_cards_grid'):
+            want_cols = 1 if event.size().width() < 680 else 2
+            cur_cols = 2 if self._cards_grid.columnStretch(1) else 1
+            if want_cols != cur_cols:
+                self._rebuild_cards_grid()
 
     def _refresh_actions(self):
         habit = self._selected()

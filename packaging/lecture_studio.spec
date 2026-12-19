@@ -10,11 +10,11 @@ datas = [(str(root / 'annie/gui/assets/portals'), 'annie/gui/assets/portals'),
 datas += [(str(root / 'annie/update_install.ps1'), 'annie')]
 datas += collect_data_files('tzdata')
 binaries = []
-hidden = ['soundcard', 'win32crypt', 'win32timezone', 'pycaw.pycaw', 'comtypes.client',
+hidden = ['soundcard', 'sounddevice', 'fsrs', 'win32crypt', 'win32timezone', 'pycaw.pycaw', 'comtypes.client',
           'google.auth.transport.requests', 'google_auth_oauthlib.flow', 'googleapiclient.discovery',
           'google.genai', 'pypdf', 'PIL.Image', 'PyQt5.QtSvg']
 speaker_packages = ('sherpa_onnx',) if find_spec('sherpa_onnx') else ()
-for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'pypdfium2_raw', *speaker_packages):
+for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'fsrs', '_sounddevice_data', 'pypdfium2_raw', *speaker_packages):
     data, binary, imports = collect_all(package)
     datas += data
     binaries += binary

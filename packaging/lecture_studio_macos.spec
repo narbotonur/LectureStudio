@@ -18,10 +18,10 @@ helper = root / 'native/macos/bin/LectureAudioCapture'
 if not helper.is_file():
     raise RuntimeError('Compile the ScreenCaptureKit helper with tools/build_macos_audio.py first.')
 binaries = [(str(helper), '.')]
-hidden = ['soundcard', 'keyring.backends.macOS', 'AppKit', 'Quartz', 'AVFoundation',
+hidden = ['soundcard', 'sounddevice', 'fsrs', 'keyring.backends.macOS', 'AppKit', 'Quartz', 'AVFoundation',
           'google.auth.transport.requests', 'google_auth_oauthlib.flow',
           'googleapiclient.discovery', 'google.genai', 'pypdf', 'PIL.Image', 'PyQt5.QtSvg']
-for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'pypdfium2_raw'):
+for package in ('faster_whisper', 'av', 'tokenizers', 'soundcard', 'fsrs', 'pypdfium2_raw'):
     data, binary, imports = collect_all(package)
     datas += data
     binaries += binary

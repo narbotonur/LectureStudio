@@ -9,15 +9,17 @@ import time
 
 from PyQt5.QtCore import (
     QAbstractAnimation, QEasingCurve, QObject, QParallelAnimationGroup,
-    QPropertyAnimation, QRect, Qt, QThread, QTimer, pyqtSignal,
+    QPointF, QPropertyAnimation, QRect, QRectF, Qt, QThread, QTimer, pyqtSignal,
 )
-from PyQt5.QtGui import QColor, QCursor
+from PyQt5.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt5.QtWidgets import (
     QApplication, QDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout,
     QLabel, QLayout, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from annie import config as cfg
+from annie.gui.design import UI_FONT, current_palette, studio_icon, vector_icon
+from annie.prayer_reminders import PrayerReminderPopup, PrayerReminderStateStore, find_due_prayer_reminder
 
 
 _monitor_mutex = None
@@ -200,54 +202,12 @@ class AudioSourceButton(QWidget):
         self.menu_button.setText('⌄')
         self.menu_button.setPopupMode(QToolButton.InstantPopup)
         self.menu_button.setFixedSize(34, 38)
+        self.menu_button.setCursor(Qt.PointingHandCursor)
+        self.primary_button.setCursor(Qt.PointingHandCursor)
         layout.addWidget(self.menu_button)
 
-        self.setStyleSheet('''
-            QPushButton#startPrimary {
-                background: #BDEC78; color: #17200F; border: none;
-                border-top-left-radius: 19px; border-bottom-left-radius: 19px;
-                padding: 8px 8px 8px 14px; font-size: 12px; font-weight: 700;
-                text-align: center;
-            }
-            QPushButton#startPrimary:hover, QToolButton#startMenu:hover {
-                background: #CEF991;
-            }
-            QPushButton#startPrimary:pressed, QToolButton#startMenu:pressed {
-                background: #AEDB68;
-            }
-            QToolButton#startMenu {
-                background: #BDEC78; color: #27351B; border: none;
-                border-left: 1px solid rgba(23, 32, 15, 55);
-                border-top-right-radius: 19px; border-bottom-right-radius: 19px;
-                padding: 0px 3px 5px 0px; font-size: 15px; font-weight: 700;
-            }
-            QToolButton#startMenu::menu-indicator { image: none; }
-        ''')
-        menu = QMenu(self)
+        self._menu = menu = QMenu(self)
         menu.setObjectName('sourceMenu')
-        menu.setStyleSheet('''
-            QMenu#sourceMenu {
-                background: #1D211B;
-                color: #E9EEE4;
-                border: 1px solid #424A3B;
-                padding: 7px;
-                font-size: 12px;
-            }
-            QMenu#sourceMenu::item {
-                min-width: 166px;
-                padding: 9px 28px 9px 12px;
-                border-radius: 7px;
-            }
-            QMenu#sourceMenu::item:selected {
-                background: #31382C;
-                color: #FFFFFF;
-            }
-            QMenu#sourceMenu::item:checked {
-                color: #C5ED87;
-                font-weight: 600;
-            }
-            QMenu#sourceMenu::indicator { width: 0px; height: 0px; }
-        ''')
         self._actions = []
         for index, (title, value) in enumerate(self.OPTIONS):
             action = menu.addAction(title)
@@ -255,7 +215,58 @@ class AudioSourceButton(QWidget):
             action.triggered.connect(lambda checked=False, i=index: self.setCurrentIndex(i))
             self._actions.append(action)
         self.menu_button.setMenu(menu)
+        self.apply_prompt_theme()
         self._sync_selection()
+
+    def apply_prompt_theme(self, pal=None):
+        pal = pal or current_palette()
+        self.setStyleSheet(f'''
+            QPushButton#startPrimary {{
+                background: {pal['accent_strong']}; color: {pal['accent_ink']};
+                border: 1px solid {pal['accent_border_rgba']}; border-right: none;
+                border-top-left-radius: 14px; border-bottom-left-radius: 14px;
+                padding: 8px 8px 8px 14px; font-family: '{UI_FONT}'; font-size: 12px; font-weight: 700;
+                text-align: center;
+            }}
+            QPushButton#startPrimary:hover, QToolButton#startMenu:hover {{
+                background: {pal['accent_hover']};
+            }}
+            QPushButton#startPrimary:pressed, QToolButton#startMenu:pressed {{
+                background: {pal['selection']}; color: {pal['text']};
+            }}
+            QToolButton#startMenu {{
+                background: {pal['accent_strong']}; color: {pal['accent_ink']};
+                border: 1px solid {pal['accent_border_rgba']};
+                border-left: 1px solid rgba(255, 255, 255, 65);
+                border-top-right-radius: 14px; border-bottom-right-radius: 14px;
+                padding: 0px 3px 5px 0px; font-size: 15px; font-weight: 700;
+            }}
+            QToolButton#startMenu::menu-indicator {{ image: none; }}
+        ''')
+        self._menu.setStyleSheet(f'''
+            QMenu#sourceMenu {{
+                background: {pal['surface']};
+                color: {pal['text']};
+                border: 1px solid {pal['border_hi']};
+                border-radius: 10px;
+                padding: 6px;
+                font-family: '{UI_FONT}'; font-size: 12px;
+            }}
+            QMenu#sourceMenu::item {{
+                min-width: 166px;
+                padding: 8px 26px 8px 12px;
+                border-radius: 7px;
+            }}
+            QMenu#sourceMenu::item:selected {{
+                background: {pal['selection']};
+                color: {pal['text']};
+            }}
+            QMenu#sourceMenu::item:checked {{
+                color: {pal['accent']};
+                font-weight: 600;
+            }}
+            QMenu#sourceMenu::indicator {{ width: 0px; height: 0px; }}
+        ''')
 
     def findData(self, value):
         for index, (_, option_value) in enumerate(self.OPTIONS):
@@ -312,6 +323,55 @@ def _active_audio_processes():
     return result
 
 
+class GlassPromptShell(QFrame):
+    """Calm Glass backdrop for meeting detection and event reminder notifications."""
+
+    def __init__(self, prompt):
+        super().__init__(prompt)
+        self._prompt = prompt
+        self.setObjectName('promptShell')
+
+    def paintEvent(self, _event):
+        pal = current_palette()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8)
+        if rect.width() <= 2 or rect.height() <= 2:
+            return
+        path = QPainterPath()
+        path.addRoundedRect(rect, 24.0, 24.0)
+
+        c0, c1, c2 = pal['bg_grad']
+        bg = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        alpha = 248 if pal['light'] else 238
+        for stop, hx in ((0.0, c0), (0.55, c1), (1.0, c2)):
+            col = QColor(hx)
+            col.setAlpha(alpha)
+            bg.setColorAt(stop, col)
+        p.fillPath(path, bg)
+
+        p.save()
+        p.setClipPath(path)
+        tint_hex = pal['accent'] if getattr(self._prompt, '_show_action', True) else pal['warn']
+        tint = QColor(tint_hex)
+        tint.setAlpha(54 if pal['light'] else 68)
+        glow = QRadialGradient(QPointF(rect.left() + 42.0, rect.center().y()), rect.width() * 0.42)
+        glow.setColorAt(0.0, tint)
+        zero = QColor(tint)
+        zero.setAlpha(0)
+        glow.setColorAt(1.0, zero)
+        p.fillRect(rect, glow)
+
+        sheen = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + 24.0))
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 36 if pal['light'] else 22))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 24.0), sheen)
+        p.restore()
+
+        p.setPen(QPen(QColor(pal['border_hi']), 1.25))
+        p.drawPath(path)
+
+
 class MeetingPrompt(QDialog):
     start_requested = pyqtSignal(str)
     dismissed = pyqtSignal()
@@ -330,21 +390,7 @@ class MeetingPrompt(QDialog):
         self._base_subtitle = ''
         self._show_action = True
 
-        shell = QFrame(self)
-        shell.setObjectName('promptShell')
-        shell.setStyleSheet('''
-            QFrame#promptShell {
-                background: #181B17;
-                border: 1px solid #3C4436;
-                border-radius: 27px;
-            }
-            QLabel { color: #F1F3E9; background: transparent; }
-            QPushButton#closeButton {
-                background: transparent; color: #ADB6A4; border: none;
-                border-radius: 12px; font-size: 15px; padding: 3px;
-            }
-            QPushButton#closeButton:hover { background: #2B3028; color: white; }
-        ''')
+        shell = self.shell = GlassPromptShell(self)
         shadow = QGraphicsDropShadowEffect(shell)
         shadow.setBlurRadius(28)
         shadow.setOffset(0, 7)
@@ -356,15 +402,12 @@ class MeetingPrompt(QDialog):
         outer.addWidget(shell)
         row = QHBoxLayout(shell)
         row.setContentsMargins(16, 10, 12, 10)
-        row.setSpacing(11)
+        row.setSpacing(12)
 
-        icon = QLabel('A')
+        icon = self.icon_badge = QLabel()
+        icon.setObjectName('promptIconBadge')
         icon.setAlignment(Qt.AlignCenter)
         icon.setFixedSize(40, 40)
-        icon.setStyleSheet(
-            'background:#252B21; border:1px solid #59664D; border-radius:20px; '
-            'font-size:18px; font-weight:800; color:#C5ED87;'
-        )
         row.addWidget(icon)
 
         self.label_panel = QWidget()
@@ -373,9 +416,9 @@ class MeetingPrompt(QDialog):
         labels.setContentsMargins(0, 0, 0, 0)
         labels.setSpacing(2)
         self.title_label = QLabel('Start AI Meeting Note')
-        self.title_label.setStyleSheet('font-size:13px; font-weight:700; color:#FFFFFF;')
+        self.title_label.setObjectName('promptTitle')
         self.subtitle_label = QLabel('Annie detected a meeting')
-        self.subtitle_label.setStyleSheet('font-size:10px; color:#AEB8A5;')
+        self.subtitle_label.setObjectName('promptSubtitle')
         labels.addWidget(self.title_label)
         labels.addWidget(self.subtitle_label)
         row.addWidget(self.label_panel)
@@ -390,9 +433,41 @@ class MeetingPrompt(QDialog):
         close_button = QPushButton('×')
         close_button.setObjectName('closeButton')
         close_button.setFixedSize(26, 26)
+        close_button.setCursor(Qt.PointingHandCursor)
         close_button.clicked.connect(self.dismissed.emit)
         row.addWidget(close_button)
         self.close_button = close_button
+        self._apply_prompt_theme()
+
+    def _apply_prompt_theme(self):
+        pal = current_palette()
+        is_meeting = self._show_action
+        badge_bg = pal['accent_soft_rgba'] if is_meeting else pal['warn_soft_rgba']
+        badge_bd = pal['accent_border_rgba'] if is_meeting else pal['border_hi_rgba']
+        self.shell.setStyleSheet(f'''
+            QFrame#promptShell {{ background: transparent; border: none; }}
+            QLabel {{ background: transparent; border: none; }}
+            QLabel#promptIconBadge {{
+                background: {badge_bg}; border: 1px solid {badge_bd}; border-radius: 20px;
+            }}
+            QLabel#promptTitle {{
+                font-family: '{UI_FONT}'; font-size: 13px; font-weight: 700; color: {pal['text']};
+            }}
+            QLabel#promptSubtitle {{
+                font-family: '{UI_FONT}'; font-size: 11px; color: {pal['muted']};
+            }}
+            QPushButton#closeButton {{
+                background: transparent; color: {pal['muted']}; border: none;
+                border-radius: 13px; font-size: 15px; padding: 3px;
+            }}
+            QPushButton#closeButton:hover {{ background: {pal['card_hover_rgba']}; color: {pal['text']}; }}
+        ''')
+        if is_meeting:
+            self.icon_badge.setPixmap(studio_icon().pixmap(24, 24))
+        else:
+            self.icon_badge.setPixmap(vector_icon('bell', pal['warn'], 20).pixmap(20, 20))
+        self.start_button.apply_prompt_theme(pal)
+        self.shell.update()
 
     def _on_source_changed(self, title, _value):
         if self._base_subtitle:
@@ -437,6 +512,7 @@ class MeetingPrompt(QDialog):
     def present(self, title, subtitle, default_source='dual', show_action=True):
         self._closing = False
         self._show_action = show_action
+        self._apply_prompt_theme()
         self._final_size = (620, 96) if show_action else (500, 96)
         self.start_button.setVisible(show_action)
         self.start_button.setEnabled(show_action)
@@ -568,10 +644,14 @@ class MeetingPromptController(QObject):
         self.prompt = MeetingPrompt()
         self.prompt.start_requested.connect(self._start)
         self.prompt.dismissed.connect(self._dismiss)
+        self.prayer_prompt = PrayerReminderPopup()
+        self.prayer_prompt.open_prayer_requested.connect(self._open_prayer_widget)
         self._conference_timer = QTimer(self)
         self._conference_timer.timeout.connect(self._check_conference)
         self._calendar_timer = QTimer(self)
         self._calendar_timer.timeout.connect(self._check_cached_schedule)
+        self._prayer_timer = QTimer(self)
+        self._prayer_timer.timeout.connect(self._check_prayer_reminders)
         self._calendar_refresh_timer = QTimer(self)
         self._calendar_refresh_timer.setSingleShot(True)
         self._calendar_refresh_timer.timeout.connect(self._refresh_calendar)
@@ -582,6 +662,8 @@ class MeetingPromptController(QObject):
         self._schedule_day = ''
         self._schedule_notified = set()
         self._schedule_cache_path = Path(cfg.DATA_DIR) / 'lecture_schedule_cache.json'
+        self._prayer_store_root = Path(cfg.DATA_DIR)
+        self._prayer_state = PrayerReminderStateStore(Path(cfg.DATA_DIR) / 'prayer_reminders_state.json')
         self._notified = {}
         self._active_signature = ''
         self._active_context = ''
@@ -595,7 +677,9 @@ class MeetingPromptController(QObject):
         self._started = True
         self._conference_timer.start(3000)
         self._calendar_timer.start(30000)
+        self._prayer_timer.start(20000)
         QTimer.singleShot(1500, self._check_conference)
+        QTimer.singleShot(3500, self._check_prayer_reminders)
         if self._load_schedule_cache():
             QTimer.singleShot(2500, self._check_cached_schedule)
         else:
@@ -607,11 +691,41 @@ class MeetingPromptController(QObject):
         self._scan_epoch += 1
         self._conference_timer.stop()
         self._calendar_timer.stop()
+        self._prayer_timer.stop()
         self._calendar_refresh_timer.stop()
         self.prompt.hide_immediately()
+        self.prayer_prompt.hide_immediately()
         if self._started:
             self._started = False
             _release_monitor_mutex()
+
+    @staticmethod
+    def _open_prayer_widget():
+        try:
+            from annie.prayer_startup import launch
+            launch()
+        except Exception:
+            pass
+
+    def _check_prayer_reminders(self, now=None):
+        if not cfg.PRAYER_REMINDERS_ENABLED or self.prayer_prompt.isVisible():
+            return
+        try:
+            from annie.prayer_times import PrayerStore
+            store = PrayerStore(self._prayer_store_root)
+            cache = store.cache(store.settings())
+        except Exception:
+            return
+        reminder = find_due_prayer_reminder(
+            cache,
+            now=now,
+            lead_minutes=cfg.PRAYER_REMINDER_MINUTES,
+            notified_keys=self._prayer_state.notified_today(now),
+        )
+        if reminder is None:
+            return
+        self._prayer_state.mark_notified(reminder.key, now)
+        self.prayer_prompt.present(reminder)
 
     def has_running_job(self):
         return any(worker is not None and worker.isRunning()

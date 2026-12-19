@@ -254,6 +254,7 @@ def build_stylesheet(pal):
     warn_soft_rgba = pal['warn_soft_rgba']
     danger = pal['danger']
     danger_bg = pal['danger_bg']
+    danger_soft_rgba = pal['danger_soft_rgba']
     prayer = pal['prayer']
     prayer_soft_rgba = pal['prayer_soft_rgba']
     disabled_fg = '#94A3B8' if pal['light'] else '#64748B'
@@ -287,19 +288,56 @@ QLabel[role="attentionWarnBadge"] {{
     background: {warn_soft_rgba}; color: {warn};
     border: none; border-radius: 10px; font-size: 13px; font-weight: 700;
 }}
+QLabel[role="courseBadge"] {{
+    background: {accent_soft_rgba}; color: {accent};
+    border: none; border-radius: 7px; padding: 2px 8px; font-size: 11px; font-weight: 700;
+}}
+QLabel[role="kpiSuccessVal"] {{ color: {success}; font-family: '{MONO_FONT}'; font-size: 15px; font-weight: 700; }}
+QLabel[role="kpiAccentVal"] {{ color: {text}; font-family: '{MONO_FONT}'; font-size: 15px; font-weight: 700; }}
+QLabel[role="dateBadge"] {{
+    background: {inp_rgba}; color: {text}; border: 1px solid {border_rgba};
+    border-radius: 9px; font-size: 10px; font-weight: 700;
+}}
+QLabel[role="calendarHeading"] {{ color: {text}; font-size: 13px; font-weight: 700; }}
+QLabel[role="pillAccent"] {{
+    background: {accent_soft_rgba}; color: {accent};
+    border: none; border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+}}
+QLabel[role="pillSuccess"] {{
+    background: {success_soft_rgba}; color: {success};
+    border: none; border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+}}
+QLabel[role="pillWarn"] {{
+    background: {warn_soft_rgba}; color: {warn};
+    border: none; border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+}}
+QLabel[role="pillDanger"] {{
+    background: {danger_soft_rgba}; color: {danger};
+    border: none; border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+}}
+QLabel[role="pillMuted"] {{
+    background: {card_rgba}; color: {muted};
+    border: none; border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+}}
+QLabel[role="flashcardText"] {{
+    color: {text}; font-size: 16px; font-weight: 600; line-height: 1.45;
+}}
 
 QTableWidget {{
     background: {card_rgba}; alternate-background-color: {raised}; border: 1px solid {border_rgba};
     color: {text}; selection-color: {text}; border-radius: 12px;
-    gridline-color: {border_rgba}; selection-background-color: {selection};
+    gridline-color: transparent; selection-background-color: {selection};
 }}
-QTableWidget::item {{ padding: 6px; }}
+QTableWidget::item {{ padding: 6px; border-bottom: 1px solid {border_rgba}; }}
 QListWidget {{
     background: {card_rgba}; color: {text}; border: 1px solid {border_rgba};
     border-radius: 12px; selection-background-color: {selection}; selection-color: {text};
 }}
 QListWidget::item {{ padding: 8px; border-radius: 8px; }}
-QHeaderView::section {{ background: {raised}; color: {muted}; border: none; padding: 8px; }}
+QHeaderView::section {{
+    background: {inp}; color: {muted}; border: none;
+    border-bottom: 1px solid {border_rgba}; padding: 7px 8px; font-size: 11px; font-weight: 600;
+}}
 
 QFrame[role="panel"], QFrame[role="notesOutput"] {{
     background: {card_rgba}; border: 1px solid {border_rgba}; border-radius: 15px;
@@ -314,7 +352,35 @@ QFrame[role="toolGroup"], QFrame[role="attentionCard"] {{
 QFrame[role="attentionCard"]:hover {{
     background: {card_hover_rgba}; border-color: {border_hi_rgba};
 }}
-QFrame[role="notesInput"] {{ background: transparent; border: none; }}
+QFrame[role="notesInput"] {{ background: {card_rgba}; border: 1px solid {border_rgba}; border-radius: 15px; }}
+QFrame[role="warnCallout"] {{ background: {warn_soft_rgba}; border: 1px solid {border_rgba}; border-radius: 11px; }}
+QFrame[role="timelineAccent"] {{
+    background: {card_rgba}; border: 1px solid {border_rgba}; border-left: 3px solid {accent}; border-radius: 11px;
+}}
+QFrame[role="timelinePrayer"] {{
+    background: {prayer_soft_rgba}; border: 1px solid {border_rgba}; border-left: 3px solid {prayer}; border-radius: 11px;
+}}
+QFrame[role="timelineWarn"] {{
+    background: {warn_soft_rgba}; border: 1px solid {border_rgba}; border-left: 3px solid {warn}; border-radius: 11px;
+}}
+QFrame[role="timelineDanger"] {{
+    background: {danger_soft_rgba}; border: 1px solid {border_rgba}; border-left: 3px solid {danger}; border-radius: 11px;
+}}
+QFrame[role="routineCard"] {{
+    background: {card_rgba}; border: 1px solid {border_rgba}; border-radius: 14px;
+}}
+QFrame[role="routineCard"][selected="true"] {{
+    background: {accent_soft_rgba}; border: 1px solid {accent_border_rgba};
+}}
+QFrame[role="routineCardDone"] {{
+    background: {card_rgba}; border: 1px solid {success_soft_rgba}; border-radius: 14px;
+}}
+QFrame[role="routineCardDone"][selected="true"] {{
+    background: {accent_soft_rgba}; border: 1px solid {accent_border_rgba};
+}}
+QFrame[role="statusToast"] {{
+    background: {inp_rgba}; border: 1px solid {border_hi_rgba}; border-radius: 11px;
+}}
 QFrame[role="studioHeader"] {{
     background: {topbar_rgba}; border: none; border-bottom: 1px solid {border_rgba}; border-radius: 0px;
 }}
@@ -334,6 +400,18 @@ QLabel[role="prayerMiniSub"] {{ color: {muted}; font-size: 11px; }}
 
 QFrame[role="recordingBar"], QFrame[role="transport"] {{
     background: {card_rgba}; border: 1px solid {border_rgba}; border-radius: 15px;
+}}
+QFrame[role="insetCard"], QFrame[role="kpiSuccessCard"] {{
+    background: {inp_rgba}; border: 1px solid {border_rgba}; border-radius: 12px;
+}}
+QFrame[role="flashcardStage"] {{
+    background: {card_rgba}; border: 1px solid {border_hi_rgba}; border-radius: 18px;
+}}
+QFrame[role="kpiAccentCard"] {{
+    background: {accent_soft_rgba}; border: 1px solid {accent_border_rgba}; border-radius: 12px;
+}}
+QFrame[role="recordingPill"] {{
+    background: {danger_soft_rgba}; border: 1px solid {danger}; border-radius: 11px;
 }}
 QFrame[role="studioFooter"] {{ background: transparent; border-top: 1px solid {border_rgba}; }}
 QFrame[role="lectureNavigation"] {{
@@ -412,9 +490,72 @@ QPushButton#transcriptPlay {{
 QPushButton#transcriptPlay:hover {{ background: {accent_strong}; color: {accent_ink}; }}
 QPushButton#transcriptPlay:disabled {{ background: {raised}; color: {disabled_fg}; }}
 
+QPushButton[role="circlePlay"] {{
+    background: {accent_strong}; color: {accent_ink}; border: 1px solid {accent_border_rgba};
+    border-radius: 18px; padding: 0px; font-size: 13px; font-weight: 700;
+}}
+QPushButton[role="circlePlay"]:hover {{ background: {accent_hover}; }}
+QPushButton[role="circlePlay"]:disabled {{ background: {raised}; color: {disabled_fg}; border-color: {border_rgba}; }}
+
+QPushButton[role="chip"] {{
+    background: {card_rgba}; color: {muted}; border: 1px solid {border_rgba};
+    border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 600;
+}}
+QPushButton[role="chip"]:hover {{ background: {card_hover_rgba}; color: {text}; border-color: {border_hi_rgba}; }}
+QPushButton[role="chip"]:checked {{
+    background: {accent_soft_rgba}; color: {accent}; border: 1px solid {accent_border_rgba}; font-weight: 700;
+}}
+QPushButton[role="pillAccent"] {{
+    background: {accent_soft_rgba}; color: {accent}; border: 1px solid {accent_border_rgba};
+    border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+}}
+QPushButton[role="pillAccent"]:hover {{ background: {accent_strong}; color: {accent_ink}; }}
+QPushButton[role="pillSuccess"] {{
+    background: {success_soft_rgba}; color: {success}; border: 1px solid {success_soft_rgba};
+    border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+}}
+QPushButton[role="pillSuccess"]:hover {{ border-color: {success}; }}
+QPushButton[role="pillWarn"] {{
+    background: {warn_soft_rgba}; color: {warn}; border: 1px solid {warn_soft_rgba};
+    border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+}}
+QPushButton[role="pillWarn"]:hover {{ border-color: {warn}; }}
+QPushButton[role="pillDanger"] {{
+    background: {danger_soft_rgba}; color: {danger}; border: 1px solid {danger_soft_rgba};
+    border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+}}
+QPushButton[role="pillDanger"]:hover {{ border-color: {danger}; }}
+QPushButton[role="quizOption"] {{
+    background: {inp_rgba}; color: {text}; border: 1px solid {border_rgba};
+    border-radius: 12px; padding: 11px 14px; font-size: 13px; font-weight: 600; text-align: left;
+}}
+QPushButton[role="quizOption"]:hover {{ background: {card_hover_rgba}; border-color: {border_hi_rgba}; }}
+QPushButton[role="quizOption"][state="correct"] {{
+    background: {success_soft_rgba}; color: {success}; border: 1px solid {success};
+}}
+QPushButton[role="quizOption"][state="wrong"] {{
+    background: {danger_soft_rgba}; color: {danger}; border: 1px solid {danger};
+}}
+
+QPushButton[role="bookmarkChip"] {{
+    background: {warn_soft_rgba}; color: {warn}; border: 1px solid {border_rgba};
+    border-radius: 8px; padding: 4px 9px; font-size: 11px; font-weight: 600;
+}}
+QPushButton[role="bookmarkChip"]:hover {{ border-color: {warn}; }}
+
+QPushButton[role="flipCard"] {{
+    background: {card_rgba}; color: {text}; border: 1px solid {border_hi_rgba};
+    border-radius: 16px; padding: 18px; font-size: 14px; font-weight: 600;
+}}
+QPushButton[role="flipCard"]:hover {{ background: {card_hover_rgba}; border-color: {accent}; }}
+
+QSlider::groove:horizontal {{ height: 5px; background: {border_rgba}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {accent}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; border: 2px solid {accent_ink}; }}
+QSlider::handle:horizontal:disabled {{ background: {disabled_fg}; border: none; }}
 QSlider#transcriptSeek::groove:horizontal {{ height: 4px; background: {border}; border-radius: 2px; }}
 QSlider#transcriptSeek::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}
-QSlider#transcriptSeek::handle:horizontal {{ background: {accent}; width: 12px; margin: -4px 0; border-radius: 6px; }}
+QSlider#transcriptSeek::handle:horizontal {{ background: {accent}; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; border: none; }}
 QSlider#transcriptSeek::handle:horizontal:disabled {{ background: {disabled_fg}; }}
 
 QPushButton#recordButton {{
@@ -471,6 +612,11 @@ QTextEdit[role="paper"] {{
     background: transparent; border: 1px solid transparent; padding: 6px; font-size: 15px;
 }}
 QTextEdit[role="paper"]:focus {{ border-color: {border_hi_rgba}; }}
+QTextEdit[role="quoteBox"] {{
+    background: {inp_rgba}; color: {text}; border: 1px solid {border_rgba};
+    border-left: 3px solid {accent}; border-radius: 12px; padding: 12px; font-size: 13px;
+    selection-background-color: {selection};
+}}
 QTextEdit#transcriptBody {{ font-size: 14px; selection-color: {text}; selection-background-color: {selection}; }}
 
 QTabWidget::pane {{ border: 1px solid {border_rgba}; background: {card_rgba}; border-radius: 12px; }}
@@ -488,6 +634,11 @@ QProgressBar[role="prayerProgress"] {{
     background: {border_rgba}; border: none; border-radius: 2px;
 }}
 QProgressBar[role="prayerProgress"]::chunk {{ background: {prayer}; border-radius: 2px; }}
+QProgressBar[role="routineProgress"] {{
+    background: {inp_rgba}; border: none; border-radius: 3px;
+}}
+QProgressBar[role="routineProgress"]::chunk {{ background: {accent}; border-radius: 3px; }}
+QProgressBar[role="routineProgress"][met="true"]::chunk {{ background: {success}; }}
 
 QScrollBar:vertical {{ width: 6px; background: transparent; }}
 QScrollBar::handle:vertical {{ background: {border_hi_rgba}; border-radius: 3px; min-height: 28px; }}
@@ -495,6 +646,7 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar:horizontal {{ height: 6px; background: transparent; }}
 QScrollBar::handle:horizontal {{ background: {border_hi_rgba}; min-width: 28px; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
 QSplitter::handle {{ background: {border_rgba}; width: 2px; border-radius: 1px; }}
 QSplitter::handle:hover {{ background: {accent}; }}
 QCheckBox {{ color: {text}; spacing: 8px; }}
@@ -579,6 +731,129 @@ def studio_icon():
     return QIcon(pm)
 
 
+def vector_icon(name: str, color: str, size: int = 18) -> QIcon:
+    """Render crisp monochrome Calm Glass stroke icons for navigation and toolbars."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    s = size / 24.0
+    p.scale(s, s)
+    pen = QPen(QColor(color), 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    if name == 'home':
+        p.drawPolyline(QPointF(3, 10.5), QPointF(12, 3), QPointF(21, 10.5))
+        p.drawPolyline(QPointF(5.5, 9.5), QPointF(5.5, 20), QPointF(18.5, 20), QPointF(18.5, 9.5))
+    elif name == 'mic':
+        p.drawRoundedRect(QRectF(9, 2.5, 6, 11), 3, 3)
+        p.drawArc(QRectF(5, 5, 14, 12), 180 * 16, 180 * 16)
+        p.drawLine(QPointF(12, 17), QPointF(12, 21.5))
+        p.drawLine(QPointF(8.5, 21.5), QPointF(15.5, 21.5))
+    elif name == 'review':
+        p.drawPolyline(QPointF(8.5, 11.5), QPointF(11.5, 14.5), QPointF(21, 5))
+        p.drawRoundedRect(QRectF(3.5, 4.5, 16, 16), 3, 3)
+    elif name == 'calendar':
+        p.drawRoundedRect(QRectF(3, 5, 18, 16), 3, 3)
+        p.drawLine(QPointF(8, 2.5), QPointF(8, 6.5))
+        p.drawLine(QPointF(16, 2.5), QPointF(16, 6.5))
+        p.drawLine(QPointF(3, 10), QPointF(21, 10))
+    elif name == 'study':
+        p.drawPolyline(QPointF(2, 10), QPointF(12, 5), QPointF(22, 10), QPointF(12, 15), QPointF(2, 10))
+        p.drawPolyline(QPointF(6.5, 12.5), QPointF(6.5, 18), QPointF(12, 20.5), QPointF(17.5, 18), QPointF(17.5, 12.5))
+    elif name == 'settings':
+        p.drawEllipse(QPointF(12, 12), 3.2, 3.2)
+        p.drawEllipse(QPointF(12, 12), 7.8, 7.8)
+    elif name == 'sidebar':
+        p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.8, 2.8)
+        p.drawLine(QPointF(9, 4.5), QPointF(9, 19.5))
+    elif name == 'search':
+        p.drawEllipse(QPointF(10.5, 10.5), 6.2, 6.2)
+        p.drawLine(QPointF(15.2, 15.2), QPointF(20.5, 20.5))
+    elif name == 'phone':
+        p.drawRoundedRect(QRectF(7, 2.5, 10, 19), 2.2, 2.2)
+        p.drawLine(QPointF(11, 18.2), QPointF(13, 18.2))
+    elif name == 'pin':
+        p.drawLine(QPointF(12, 16.5), QPointF(12, 21.5))
+        p.drawRoundedRect(QRectF(7, 4, 10, 8), 2, 2)
+        p.drawLine(QPointF(5.5, 15.5), QPointF(18.5, 15.5))
+    elif name == 'library':
+        p.drawRoundedRect(QRectF(4.5, 3, 15, 18), 2, 2)
+        p.drawLine(QPointF(8.5, 3), QPointF(8.5, 21))
+    elif name == 'play':
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        path = QPainterPath()
+        path.moveTo(8, 5.5)
+        path.lineTo(19, 12)
+        path.lineTo(8, 18.5)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == 'pause':
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(QRectF(6.5, 5.5, 3.8, 13), 1.2, 1.2)
+        p.drawRoundedRect(QRectF(13.7, 5.5, 3.8, 13), 1.2, 1.2)
+    elif name == 'ink':
+        p.drawPolyline(QPointF(15.5, 4.5), QPointF(19.5, 8.5), QPointF(8, 20), QPointF(4, 20), QPointF(4, 16), QPointF(15.5, 4.5))
+    elif name == 'crescent':
+        path = QPainterPath()
+        path.moveTo(15.5, 3.8)
+        path.arcTo(QRectF(4.2, 3.8, 15.6, 16.4), 62, 236)
+        path.arcTo(QRectF(9.0, 5.2, 12.2, 13.6), 275, -180)
+        path.closeSubpath()
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawPath(path)
+        p.drawEllipse(QPointF(17.5, 7.2), 1.3, 1.3)
+    elif name == 'bell':
+        p.drawArc(QRectF(6.5, 4.0, 11.0, 11.5), 0, 180 * 16)
+        p.drawLine(QPointF(6.5, 9.8), QPointF(5.0, 16.0))
+        p.drawLine(QPointF(17.5, 9.8), QPointF(19.0, 16.0))
+        p.drawLine(QPointF(4.2, 16.0), QPointF(19.8, 16.0))
+        p.drawArc(QRectF(9.8, 16.0, 4.4, 3.4), 180 * 16, 180 * 16)
+    elif name == 'clock':
+        p.drawEllipse(QPointF(12, 12), 8.2, 8.2)
+        p.drawLine(QPointF(12, 7.5), QPointF(12, 12.2))
+        p.drawLine(QPointF(12, 12.2), QPointF(15.6, 14.0))
+    elif name == 'sparkles':
+        p.drawPolyline(QPointF(12, 3), QPointF(13.8, 9.2), QPointF(20, 11), QPointF(13.8, 12.8), QPointF(12, 19), QPointF(10.2, 12.8), QPointF(4, 11), QPointF(10.2, 9.2), QPointF(12, 3))
+    elif name == 'arrow_up_right':
+        p.drawLine(QPointF(7, 17), QPointF(17, 7))
+        p.drawPolyline(QPointF(9, 7), QPointF(17, 7), QPointF(17, 15))
+    elif name == 'check':
+        p.drawPolyline(QPointF(5, 12.5), QPointF(10, 17.5), QPointF(19.5, 6.5))
+    elif name == 'chevron_down':
+        p.drawPolyline(QPointF(6, 9), QPointF(12, 15), QPointF(18, 9))
+    elif name == 'chevron_up':
+        p.drawPolyline(QPointF(6, 15), QPointF(12, 9), QPointF(18, 15))
+    elif name == 'expand':
+        p.drawPolyline(QPointF(15, 4), QPointF(20, 4), QPointF(20, 9))
+        p.drawLine(QPointF(20, 4), QPointF(14, 10))
+        p.drawPolyline(QPointF(9, 20), QPointF(4, 20), QPointF(4, 15))
+        p.drawLine(QPointF(4, 20), QPointF(10, 14))
+    elif name == 'refresh':
+        p.drawArc(QRectF(4.5, 4.5, 15, 15), 35 * 16, 285 * 16)
+        p.drawPolyline(QPointF(16.5, 3.5), QPointF(19.5, 7.2), QPointF(15.2, 8.2))
+    elif name == 'plus':
+        p.drawLine(QPointF(12, 5), QPointF(12, 19))
+        p.drawLine(QPointF(5, 12), QPointF(19, 12))
+    elif name == 'cards':
+        p.drawRoundedRect(QRectF(4, 6.5, 13, 13), 2.5, 2.5)
+        p.drawPolyline(QPointF(7.5, 6.5), QPointF(7.5, 4), QPointF(20, 4), QPointF(20, 16), QPointF(17, 16))
+    elif name == 'flame':
+        path = QPainterPath()
+        path.moveTo(12, 3)
+        path.cubicTo(16, 7.5, 18.5, 11.2, 17.5, 15.2)
+        path.cubicTo(16.8, 18.4, 14.5, 20.5, 12, 20.5)
+        path.cubicTo(9.2, 20.5, 6.8, 18.2, 6.5, 15.0)
+        path.cubicTo(6.2, 11.8, 8.8, 8.8, 10.5, 6.5)
+        path.closeSubpath()
+        p.drawPath(path)
+    p.end()
+    return QIcon(pm)
+
+
 class StudioShellSurface(QWidget):
     """Paints the subtle Calm Glass atmospheric background behind the workspace."""
     def __init__(self, parent=None):
@@ -634,7 +909,6 @@ def apply_theme(window, theme_name=None):
     pal = current_palette(theme_name)
     _sync_module_tokens(pal)
     qss = build_stylesheet(pal)
-    window.setStyleSheet('')
     if not window.objectName():
         window.setObjectName('annieSurface')
     palette = window.palette()
@@ -645,18 +919,11 @@ def apply_theme(window, theme_name=None):
                        (QPalette.PlaceholderText, pal['muted'])):
         palette.setColor(key, QColor(color))
     window.setPalette(palette)
-    for widget in window.findChildren(QWidget):
-        if widget.objectName() == 'prayerCard':
-            continue
-        widget.setStyleSheet('')
-        if isinstance(widget, QPushButton):
-            widget.setCursor(Qt.PointingHandCursor)
-        widget.setPalette(palette)
+    if window.styleSheet():
+        window.setStyleSheet('')
     window.setStyleSheet(qss)
-    for widget in window.findChildren(QWidget):
-        widget.style().unpolish(widget)
-        widget.style().polish(widget)
-        widget.update()
+    for btn in window.findChildren(QPushButton):
+        btn.setCursor(Qt.PointingHandCursor)
     window.update()
 
 

@@ -1,10 +1,11 @@
 """Receive a file from another device and open or import it."""
 from PyQt5.QtCore import QTimer, Qt, QUrl
 from PyQt5.QtGui import QDesktopServices, QImage, QPixmap
-from PyQt5.QtWidgets import (QApplication, QComboBox, QDialog, QHBoxLayout, QListWidget,
+from PyQt5.QtWidgets import (QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget,
                              QListWidgetItem, QVBoxLayout)
 
-from annie.gui.design import apply_theme, button, label
+from annie.gui.animations import animate_dialog_in
+from annie.gui.design import apply_theme, button, label, role
 from annie.phone_inbox import AUDIO_EXTENSIONS, PhoneInbox, incoming_files, private_interfaces
 
 
@@ -42,13 +43,19 @@ class PhoneInboxDialog(QDialog):
         self.toggle.setEnabled(bool(self.interface.count()))
         row.addWidget(self.toggle)
         layout.addLayout(row)
+        self.qr_card = QFrame()
+        self.qr_card.setStyleSheet('QFrame { background: #ffffff; border-radius: 16px; color: #0f172a; } QLabel { color: #0f172a; background: transparent; }')
+        qr_box = QVBoxLayout(self.qr_card)
+        qr_box.setContentsMargins(16, 16, 16, 14)
+        qr_box.setSpacing(8)
         self.code = label('')
-        self.code.hide()
-        layout.addWidget(self.code, alignment=Qt.AlignCenter)
+        qr_box.addWidget(self.code, alignment=Qt.AlignCenter)
         self.link = label('')
         self.link.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.link.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.link, alignment=Qt.AlignCenter)
+        qr_box.addWidget(self.link, alignment=Qt.AlignCenter)
+        self.qr_card.hide()
+        layout.addWidget(self.qr_card, alignment=Qt.AlignCenter)
         self.copy_link = button('Copy link', self._copy)
         self.copy_link.hide()
         layout.addWidget(self.copy_link, alignment=Qt.AlignCenter)
@@ -76,6 +83,10 @@ class PhoneInboxDialog(QDialog):
         self._selection()
         apply_theme(self)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _toggle(self):
         if self.receiver:
             self._stop()
@@ -91,6 +102,7 @@ class PhoneInboxDialog(QDialog):
         self.link.show()
         self.code.setPixmap(_qr_code(self.receiver.url))
         self.code.show()
+        self.qr_card.show()
         self.copy_link.show()
         self._refresh()
 
@@ -98,6 +110,7 @@ class PhoneInboxDialog(QDialog):
         if self.receiver:
             self.receiver.stop()
             self.receiver = None
+        self.qr_card.hide()
         self.code.hide()
         self.copy_link.hide()
         self.link.hide()

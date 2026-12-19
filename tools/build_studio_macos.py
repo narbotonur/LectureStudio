@@ -28,7 +28,7 @@ TESTS = ('test_audio_io.py', 'test_calendar_background.py', 'test_deadlines.py',
          'test_lecture_reconciliation.py', 'test_obligations.py', 'test_lecture_review_ui.py',
          'test_graph_lab.py', 'test_executable_lectures.py', 'test_lecture_lab_ui.py',
          'test_executable_integration.py', 'test_lecture_workspace.py', 'test_diarization.py', 'test_campus_radar.py', 'test_campus_radar_ui.py', 'test_campus_receiver.py',
-         'test_studio_extensions.py')
+         'test_studio_extensions.py', 'test_flashcards_and_hub.py', 'test_focus_audio.py', 'test_prayer_reminders.py')
 
 
 def stage_macos(destination):

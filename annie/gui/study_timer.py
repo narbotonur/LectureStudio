@@ -3,15 +3,110 @@ import datetime as dt
 import sqlite3
 import time
 
-from PyQt5.QtCore import QDate, QDateTime, Qt, QThread, QTime, QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel,
+import math
+
+from PyQt5.QtCore import QAbstractAnimation, QDate, QDateTime, QEasingCurve, QRectF, QThread, QTime, QTimer, QVariantAnimation, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen
+from PyQt5.QtWidgets import (QBoxLayout, QButtonGroup, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel,
                             QPushButton, QComboBox, QInputDialog, QScrollArea, QDialog,
-                            QFormLayout, QDateTimeEdit, QSpinBox, QCheckBox, QDialogButtonBox,
-                            QMessageBox,
+                            QFormLayout, QDateTimeEdit, QSlider, QSpinBox, QCheckBox, QDialogButtonBox,
+                            QMessageBox, QSizePolicy,
                             QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView)
 
-from annie.gui.design import apply_theme, role, label
+from annie import config as cfg
+from annie.focus_audio import AMBIENT_SOUNDS, VALID_AMBIENT_SOUNDS, AmbientSoundEngine
+from annie.gui.animations import animate_dialog_in
+from annie.gui.design import MONO_FONT, UI_FONT, apply_theme, current_palette, role, label
 from annie.study_sessions import StudyStore, TZ, duration_text
+
+
+class FocusRingWidget(QWidget):
+    """Circular Calm Glass focus timer ring with smooth arc interpolation & breathing pulse."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(188, 188)
+        self._clock_text = '25:00'
+        self._subtitle = 'Ready · Deep focus'
+        self._fraction = 1.0
+        self._display_fraction = 1.0
+        self._active = False
+        self._pulse_phase = 0.0
+        self._arc_anim = None
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(45)
+        self._pulse_timer.timeout.connect(self._step_pulse)
+
+    def _step_pulse(self):
+        self._pulse_phase = (self._pulse_phase + 0.14) % (2.0 * math.pi)
+        self.update()
+
+    def set_state(self, clock_text, subtitle, fraction=1.0, active=False):
+        self._clock_text = clock_text
+        self._subtitle = subtitle
+        target = max(0.0, min(1.0, float(fraction)))
+        was_active = self._active
+        self._active = bool(active)
+
+        if self._active and not self.testAttribute(Qt.WA_DontShowOnScreen) and self.isVisible():
+            if not self._pulse_timer.isActive():
+                self._pulse_timer.start()
+        else:
+            self._pulse_timer.stop()
+            self._pulse_phase = 0.0
+
+        if abs(target - self._fraction) > 0.002 or was_active != self._active:
+            self._fraction = target
+            disp_target = target if self._active else 1.0
+            if self._arc_anim is not None:
+                self._arc_anim.stop()
+                self._arc_anim = None
+            if not self.testAttribute(Qt.WA_DontShowOnScreen) and self.isVisible() and abs(disp_target - self._display_fraction) > 0.015:
+                anim = QVariantAnimation(self)
+                anim.setDuration(260)
+                anim.setStartValue(self._display_fraction)
+                anim.setEndValue(disp_target)
+                anim.setEasingCurve(QEasingCurve.OutCubic)
+                anim.valueChanged.connect(lambda v: (setattr(self, '_display_fraction', float(v)), self.update()))
+                anim.finished.connect(lambda: setattr(self, '_arc_anim', None))
+                self._arc_anim = anim
+                anim.start(QAbstractAnimation.DeleteWhenStopped)
+            else:
+                self._display_fraction = disp_target
+        self.update()
+
+    def hideEvent(self, event):
+        self._pulse_timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event):
+        pal = current_palette()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(14, 14, self.width() - 28, self.height() - 28)
+
+        track = QColor(pal['border'])
+        track.setAlpha(155)
+        p.setPen(QPen(track, 8.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(rect, 0, 360 * 16)
+
+        accent = QColor(pal['accent'])
+        glow = QColor(accent)
+        pulse_alpha = 52 + int(28 * (0.5 + 0.5 * math.sin(self._pulse_phase))) if self._active else 46
+        glow.setAlpha(pulse_alpha)
+        span = int(round(-360 * 16 * self._display_fraction))
+        if span != 0:
+            p.setPen(QPen(glow, 14.5, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(rect, 90 * 16, span)
+            p.setPen(QPen(accent, 8.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(rect, 90 * 16, span)
+
+        p.setPen(QColor(pal['text']))
+        p.setFont(QFont(MONO_FONT, 22, QFont.Bold))
+        p.drawText(QRectF(16, 56, self.width() - 32, 42), Qt.AlignCenter, self._clock_text)
+
+        p.setPen(QColor(pal['muted']))
+        p.setFont(QFont(UI_FONT, 9))
+        p.drawText(QRectF(18, 98, self.width() - 36, 26), Qt.AlignCenter, self._subtitle)
 
 
 class StudySyncThread(QThread):
@@ -114,6 +209,10 @@ class CompletedSessionDialog(QDialog):
         form.addRow(buttons)
         apply_theme(self)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def values(self):
         duration = (self.minutes.value(), self.seconds.value())
         seconds = duration[0] * 60 + duration[1]
@@ -126,10 +225,24 @@ class CompletedSessionDialog(QDialog):
 class StudyTimerPage(QWidget):
     sessions_changed = pyqtSignal()
     timer_changed = pyqtSignal(str)
+    focus_state_changed = pyqtSignal(dict)
+    open_gpa_requested = pyqtSignal()
 
-    def __init__(self, parent=None, store=None):
+    def __init__(self, parent=None, store=None, gpa_store=None, audio_engine=None):
         super().__init__(parent)
         self.store = store or StudyStore()
+        self.gpa_store = gpa_store
+        self.gpa_summary = None
+        self._owns_audio_engine = audio_engine is None
+        self._audio_engine = audio_engine or AmbientSoundEngine()
+        init_vol = max(0, min(100, int(getattr(cfg, 'FOCUS_AMBIENT_VOLUME', 35))))
+        self._audio_engine.set_volume(init_vol)
+        saved_amb = str(getattr(cfg, 'FOCUS_AMBIENT_SOUND', 'off') or 'off')
+        if saved_amb in VALID_AMBIENT_SOUNDS and saved_amb != 'off':
+            self._audio_engine.last_active_mode = saved_amb
+        self._prayer_nudge_override = None
+        self._prayer_cache_at = 0.0
+        self._prayer_cache_val = ('', '')
         self._active = self.store.active()
         self._sync_worker = None
         self._stopping = False
@@ -168,27 +281,60 @@ class StudyTimerPage(QWidget):
 
         self.timer_card = role(QFrame(), 'panel')
         timer_layout = QVBoxLayout(self.timer_card)
-        timer_layout.setContentsMargins(20, 18, 20, 18)
-        timer_layout.setSpacing(10)
+        timer_layout.setContentsMargins(20, 16, 20, 18)
+        timer_layout.setSpacing(12)
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(label('Focus Timer', 'section'), 1)
+        self._preset_minutes = 25
+        self._preset_group = QButtonGroup(self)
+        self._preset_group.setExclusive(True)
+        self.preset_buttons = {}
+        for mins in (15, 25, 45, 60):
+            chip = role(QPushButton(f'{mins}m'), 'chip')
+            chip.setCheckable(True)
+            chip.setChecked(mins == self._preset_minutes)
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.clicked.connect(lambda _=False, m=mins: self._set_preset(m))
+            self._preset_group.addButton(chip)
+            self.preset_buttons[mins] = chip
+            preset_row.addWidget(chip)
+        timer_layout.addLayout(preset_row)
+
         selection = QHBoxLayout()
+        selection.setSpacing(8)
         self.subject_picker = QComboBox()
-        self.subject_picker.setMinimumWidth(100)
+        self.subject_picker.setMinimumWidth(140)
+        self.subject_picker.setMinimumContentsLength(10)
+        self.subject_picker.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.subject_picker.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.subject_picker.setAccessibleName('Study subject')
         self.subject_picker.currentIndexChanged.connect(self._selection_changed)
         selection.addWidget(self.subject_picker, 1)
-        self.add_button = QPushButton('+ New subject')
+        self.add_button = role(QPushButton('+ New subject'), 'chip')
+        self.add_button.setFixedHeight(34)
         self.add_button.clicked.connect(self._add_subject)
         selection.addWidget(self.add_button)
         timer_layout.addLayout(selection)
+
+        self.focus_ring = FocusRingWidget()
+        timer_layout.addWidget(self.focus_ring, 0, Qt.AlignCenter)
+
         self.elapsed_label = label('00:00:00', 'studyClock')
         self.elapsed_label.setAlignment(Qt.AlignCenter)
         self.elapsed_label.setAccessibleName('Active study time')
+        self.elapsed_label.hide()
         timer_layout.addWidget(self.elapsed_label)
         self.session_status = label('Ready for your next session.', 'muted')
         self.session_status.setAlignment(Qt.AlignCenter)
         self.session_status.setWordWrap(True)
         timer_layout.addWidget(self.session_status)
+
+        self.prayer_nudge_badge = role(QLabel(''), 'chip')
+        self.prayer_nudge_badge.setAlignment(Qt.AlignCenter)
+        self.prayer_nudge_badge.setWordWrap(True)
+        self.prayer_nudge_badge.setVisible(False)
+        timer_layout.addWidget(self.prayer_nudge_badge)
+
         controls = QHBoxLayout()
         self.start_button = role(QPushButton('Start studying'), 'primary')
         self.start_button.setMinimumHeight(40)
@@ -202,21 +348,49 @@ class StudyTimerPage(QWidget):
         for button in (self.start_button, self.pause_button, self.end_button):
             controls.addWidget(button, 1)
         timer_layout.addLayout(controls)
+
+        self.ambient_bar = role(QFrame(), 'card')
+        amb_row = QHBoxLayout(self.ambient_bar)
+        amb_row.setContentsMargins(10, 6, 10, 6)
+        amb_row.setSpacing(5)
+        amb_row.addWidget(label('Audio', 'muted'))
+        self._ambient_group = QButtonGroup(self)
+        self._ambient_group.setExclusive(True)
+        self.ambient_buttons = {}
+        for key, text in AMBIENT_SOUNDS:
+            chip = role(QPushButton(text), 'chip')
+            chip.setCheckable(True)
+            chip.setChecked(key == 'off')
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.clicked.connect(lambda _=False, k=key: self.set_ambient_sound(k))
+            self._ambient_group.addButton(chip)
+            self.ambient_buttons[key] = chip
+            amb_row.addWidget(chip)
+        self.ambient_volume_slider = QSlider(Qt.Horizontal)
+        self.ambient_volume_slider.setRange(0, 100)
+        self.ambient_volume_slider.setValue(init_vol)
+        self.ambient_volume_slider.setFixedWidth(64)
+        self.ambient_volume_slider.setAccessibleName('Ambient audio volume')
+        self.ambient_volume_slider.setToolTip('Ambient focus audio volume')
+        self.ambient_volume_slider.valueChanged.connect(lambda v: self.set_ambient_volume(v, persist=True))
+        self.ambient_volume_label = label(f'{init_vol}%', 'muted')
+        self.ambient_volume_label.setMinimumWidth(30)
+        amb_row.addStretch()
+        amb_row.addWidget(self.ambient_volume_slider)
+        amb_row.addWidget(self.ambient_volume_label)
+        timer_layout.addWidget(self.ambient_bar)
+
         detail = label('Pause for breaks. Running timers continue while Studio is closed.\n'
                        'Completed sessions appear in Schedule. Pending sessions sync when Google Calendar is connected.')
         detail.setAlignment(Qt.AlignCenter)
         detail.setWordWrap(True)
         timer_layout.addWidget(detail)
-        layout.addWidget(self.timer_card)
 
-        feedback = QHBoxLayout()
-        self.feedback = label('Your progress is saved on this laptop.')
-        self.feedback.setWordWrap(True)
-        feedback.addWidget(self.feedback, 1)
-        self.retry_button = QPushButton('Retry sync')
-        self.retry_button.clicked.connect(self.sync_pending)
-        feedback.addWidget(self.retry_button)
-        layout.addLayout(feedback)
+        self.history_panel = role(QFrame(), 'panel')
+        hp_col = QVBoxLayout(self.history_panel)
+        hp_col.setContentsMargins(16, 14, 16, 14)
+        hp_col.setSpacing(10)
+
         history_header = QHBoxLayout()
         history_header.addWidget(label('Recent sessions', 'section'), 1)
         self.add_history_button = QPushButton('Add completed session')
@@ -226,8 +400,9 @@ class StudyTimerPage(QWidget):
         self.edit_history_button.setEnabled(False)
         self.edit_history_button.clicked.connect(self._edit_selected_history)
         history_header.addWidget(self.edit_history_button)
-        layout.addLayout(history_header)
+        hp_col.addLayout(history_header)
         self.history_table = QTableWidget(0, 5)
+        self.history_table.setShowGrid(False)
         self.history_table.setHorizontalHeaderLabels(['Subject', 'Started', 'Ended', 'Study time', 'Sync'])
         self.history_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.history_table.verticalHeader().hide()
@@ -238,13 +413,35 @@ class StudyTimerPage(QWidget):
         self.history_table.itemSelectionChanged.connect(
             lambda: self.edit_history_button.setEnabled(self._selected_history() is not None))
         self.history_table.doubleClicked.connect(lambda: self._edit_selected_history())
-        self.history_table.setMinimumHeight(155)
-        self.history_table.setMaximumHeight(260)
+        self.history_table.setMinimumHeight(180)
         self.history_table.setAccessibleName('Completed study sessions')
-        layout.addWidget(self.history_table)
+        hp_col.addWidget(self.history_table, 1)
         self.empty_history = label('Your first completed session will appear here. Choose a subject above to begin.')
         self.empty_history.setWordWrap(True)
-        layout.addWidget(self.empty_history)
+        hp_col.addWidget(self.empty_history)
+
+        feedback = QHBoxLayout()
+        self.feedback = label('Your progress is saved on this laptop.')
+        self.feedback.setWordWrap(True)
+        feedback.addWidget(self.feedback, 1)
+        self.retry_button = QPushButton('Retry sync')
+        self.retry_button.clicked.connect(self.sync_pending)
+        feedback.addWidget(self.retry_button)
+        hp_col.addLayout(feedback)
+
+        self._study_split = QBoxLayout(QBoxLayout.LeftToRight)
+        self._study_split.setSpacing(14)
+        self._study_split.addWidget(self.timer_card, 5)
+        if self.gpa_store is not None:
+            from annie.gui.gpa_tracker import GpaSummaryCard
+            self.gpa_summary = GpaSummaryCard(self.gpa_store, self)
+            self.gpa_summary.manage_requested.connect(self.open_gpa_requested.emit)
+            self._study_split.addWidget(self.gpa_summary, 7)
+            layout.addLayout(self._study_split)
+            layout.addWidget(self.history_panel, 1)
+        else:
+            self._study_split.addWidget(self.history_panel, 7)
+            layout.addLayout(self._study_split, 1)
         layout.addStretch()
 
         self._timer = QTimer(self)
@@ -259,11 +456,22 @@ class StudyTimerPage(QWidget):
         self._refresh()
         QTimer.singleShot(1000, self.sync_pending)
 
+    def refresh_gpa(self):
+        if self.gpa_summary is not None:
+            self.gpa_summary.reload()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, '_study_split'):
+            direction = QBoxLayout.TopToBottom if event.size().width() < 860 else QBoxLayout.LeftToRight
+            if self._study_split.direction() != direction:
+                self._study_split.setDirection(direction)
+
     def _load_subjects(self, selected=None):
         selected = selected or (self._active['subject_id'] if self._active else self.subject_picker.currentData())
         self.subject_picker.blockSignals(True)
         self.subject_picker.clear()
-        self.subject_picker.addItem('Choose what you are studying…', None)
+        self.subject_picker.addItem('Choose subject…', None)
         for subject in self.store.subjects():
             self.subject_picker.addItem(subject['name'], subject['id'])
         self.subject_picker.setCurrentIndex(max(0, self.subject_picker.findData(selected)))
@@ -346,6 +554,130 @@ class StudyTimerPage(QWidget):
         self._totals_time = now
         self._totals_day = date
 
+    def _set_preset(self, minutes):
+        self._preset_minutes = minutes
+        self._tick()
+
+    def set_prayer_nudge_override(self, banner: str = None, short_tag: str = None):
+        """Test hook / override for deterministic prayer-aware break nudges."""
+        if banner is None and short_tag is None:
+            self._prayer_nudge_override = None
+        else:
+            self._prayer_nudge_override = (str(banner or ''), str(short_tag or ''))
+        self._tick()
+
+    def _upcoming_prayer_nudge(self, now=None):
+        if self._prayer_nudge_override is not None:
+            return self._prayer_nudge_override
+        if not getattr(cfg, 'PRAYER_REMINDERS_ENABLED', True):
+            return ('', '')
+        mono = time.monotonic()
+        if now is None and (mono - self._prayer_cache_at) < 45.0:
+            return self._prayer_cache_val
+        result = ('', '')
+        try:
+            from annie.prayer_times import PrayerStore, next_prayer
+            pstore = PrayerStore(cfg.DATA_DIR)
+            settings = pstore.settings()
+            data = pstore.cache(settings)
+            now_utc = now or dt.datetime.now(dt.timezone.utc)
+            upcoming = next_prayer(data, now=now_utc) if data else None
+            if upcoming is not None:
+                when, name = upcoming
+                mins = int(math.ceil((when - now_utc).total_seconds() / 60.0))
+                limit = max(5, min(30, int(getattr(cfg, 'PRAYER_REMINDER_MINUTES', 10) or 10) + 5))
+                if 1 <= mins <= limit:
+                    result = (f'☾ {name} in {mins} min — wrap up & make wudu', f'{name} {mins}m')
+        except Exception:
+            result = ('', '')
+        self._prayer_cache_at = mono
+        self._prayer_cache_val = result
+        return result
+
+    def set_ambient_sound(self, mode: str, persist: bool = True) -> bool:
+        target = mode if mode in VALID_AMBIENT_SOUNDS else 'off'
+        win = self.window()
+        if self._owns_audio_engine and (self.testAttribute(Qt.WA_DontShowOnScreen)
+                                        or (win is not None and win.testAttribute(Qt.WA_DontShowOnScreen))):
+            self._audio_engine.dry_run = True
+        ok = self._audio_engine.set_mode(target)
+        actual = self._audio_engine.mode
+        btn = self.ambient_buttons.get(actual)
+        if btn is not None and not btn.isChecked():
+            btn.setChecked(True)
+        if not ok and target != 'off':
+            self.feedback.setText(self._audio_engine.last_error or 'Local audio output unavailable.')
+        if persist and (ok or target == 'off'):
+            cfg.FOCUS_AMBIENT_SOUND = actual
+            try:
+                cfg.save_settings()
+            except Exception:
+                pass
+        self._emit_focus_state()
+        return ok
+
+    def set_ambient_volume(self, value: int, persist: bool = True):
+        clamped = self._audio_engine.set_volume(value)
+        if self.ambient_volume_slider.value() != clamped:
+            self.ambient_volume_slider.blockSignals(True)
+            self.ambient_volume_slider.setValue(clamped)
+            self.ambient_volume_slider.blockSignals(False)
+        self.ambient_volume_label.setText(f'{clamped}%')
+        if persist:
+            cfg.FOCUS_AMBIENT_VOLUME = clamped
+            try:
+                cfg.save_settings()
+            except Exception:
+                pass
+
+    def toggle_ambient(self):
+        next_mode = 'off' if self._audio_engine.is_playing else self._audio_engine.last_active_mode
+        return self.set_ambient_sound(next_mode, persist=True)
+
+    def toggle_pause_resume(self):
+        self._pause_resume()
+
+    def stop_audio(self):
+        self._audio_engine.stop()
+        if hasattr(self, 'ambient_buttons') and 'off' in self.ambient_buttons:
+            self.ambient_buttons['off'].setChecked(True)
+        self._emit_focus_state()
+
+    def current_focus_state(self) -> dict:
+        now = time.time()
+        active = self._active is not None
+        running = active and self._active['state'] == 'running'
+        seconds = self._elapsed_base + (max(0.0, now - self._elapsed_time) if running else 0.0) if active else 0.0
+        target_sec = max(60, self._preset_minutes * 60)
+        if active:
+            clock = duration_text(seconds, clock=True) if seconds >= 3600 else f'{int(seconds) // 60:02d}:{int(seconds) % 60:02d}'
+            frac = min(1.0, (seconds % target_sec) / target_sec) if seconds >= target_sec else (seconds / target_sec)
+            if frac <= 0.0 and seconds > 0:
+                frac = 1.0
+            subject = str(self._active.get('subject') or 'Study session')
+        else:
+            clock = f'{self._preset_minutes:02d}:00'
+            frac = 0.0
+            subject = self.subject_picker.currentText() if self.subject_picker.currentData() else 'Deep focus'
+        _, short_nudge = self._upcoming_prayer_nudge()
+        amb = self._audio_engine.state()
+        return {
+            'active': active,
+            'running': running,
+            'paused': bool(active and not running),
+            'subject': subject,
+            'clock': clock,
+            'fraction': frac,
+            'elapsed_sec': int(seconds),
+            'target_sec': target_sec,
+            'prayer_nudge': short_nudge,
+            'ambient_mode': amb['mode'],
+            'ambient_playing': amb['playing'],
+        }
+
+    def _emit_focus_state(self):
+        self.focus_state_changed.emit(self.current_focus_state())
+
     def _tick(self):
         now = time.time()
         if dt.datetime.fromtimestamp(now, TZ).date() != self._totals_day:
@@ -353,11 +685,31 @@ class StudyTimerPage(QWidget):
         running = self._active is not None and self._active['state'] == 'running'
         seconds = self._elapsed_base + (max(0, now - self._elapsed_time) if running else 0)
         self.elapsed_label.setText(duration_text(seconds, clock=True))
+        target_sec = max(60, self._preset_minutes * 60)
+        banner_nudge, _ = self._upcoming_prayer_nudge()
+        if banner_nudge:
+            self.prayer_nudge_badge.setText(banner_nudge)
+            if not self.prayer_nudge_badge.isVisible():
+                self.prayer_nudge_badge.setVisible(True)
+        elif self.prayer_nudge_badge.isVisible():
+            self.prayer_nudge_badge.setVisible(False)
+        if self._active is not None:
+            ring_clock = duration_text(seconds, clock=True) if seconds >= 3600 else f'{int(seconds) // 60:02d}:{int(seconds) % 60:02d}'
+            subj = self._active.get('subject') or 'Study session'
+            ring_sub = f"{subj} · {'Paused' if not running else 'Deep focus'}"
+            frac = min(1.0, (seconds % target_sec) / target_sec) if seconds >= target_sec else (seconds / target_sec)
+            if frac <= 0.0 and seconds > 0:
+                frac = 1.0
+            self.focus_ring.set_state(ring_clock, ring_sub, frac, active=True)
+        else:
+            picked = self.subject_picker.currentText() if self.subject_picker.currentData() else 'Deep focus'
+            self.focus_ring.set_state(f'{self._preset_minutes:02d}:00', f'{picked[:18]}', 1.0, active=False)
         delta = max(0, now - self._totals_time) if running else 0
         for widget, total in zip(self.total_labels, self._totals_base):
             widget.setText(duration_text(total + delta))
         text = ('Paused · ' if self._active and not running else 'Study · ') + duration_text(seconds, clock=True)
         self.timer_changed.emit(text if self._active else '')
+        self._emit_focus_state()
 
     def _refresh_history(self):
         selected = self._selected_history()
@@ -437,8 +789,13 @@ class StudyTimerPage(QWidget):
         self._stopping = True
         self._timer.stop()
         self._retry_timer.stop()
+        self.stop_audio()
         if self._sync_worker:
             self._sync_worker.requestInterruption()
+
+    def closeEvent(self, event):
+        self.stop_audio()
+        super().closeEvent(event)
 
     def resume_background(self):
         self._stopping = False

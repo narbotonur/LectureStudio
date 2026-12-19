@@ -3,12 +3,13 @@ import datetime as dt
 import sqlite3
 from dataclasses import asdict, is_dataclass
 
-from PyQt5.QtCore import QThread, Qt, pyqtSignal, QDateTime
-from PyQt5.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-                            QListWidgetItem, QPushButton, QSplitter, QTextEdit,
-                            QVBoxLayout, QWidget, QCheckBox, QDateTimeEdit, QSpinBox)
+from PyQt5.QtCore import QRectF, QSize, QThread, Qt, pyqtSignal, QDateTime
+from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                            QListWidgetItem, QPushButton, QSplitter, QStyledItemDelegate, QStyle,
+                            QTextEdit, QVBoxLayout, QWidget, QCheckBox, QDateTimeEdit, QSpinBox)
 
-from annie.gui.design import apply_theme, label, role
+from annie.gui.design import UI_FONT, apply_theme, current_palette, label, role
 from annie.lecture_actions import (ActionStore, extract_actions, normalize_segments,
                                    transcript_fingerprint, verify_action)
 from annie.lecture_reconciliation import analyze_lecture
@@ -18,6 +19,84 @@ from annie.obligations import ObligationStore
 def _clock(seconds):
     seconds = int(seconds)
     return f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}'
+
+
+class ReviewFindingDelegate(QStyledItemDelegate):
+    """Paints Calm Glass cards for lecture findings with colored status pills."""
+
+    def sizeHint(self, option, index):
+        return QSize(max(220, option.rect.width()), 72)
+
+    def paint(self, painter, option, index):
+        action = index.data(Qt.UserRole)
+        if not isinstance(action, dict):
+            super().paint(painter, option, index)
+            return
+        pal = current_palette()
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(2.0, 3.0, -2.0, -3.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 12.0, 12.0)
+
+        if selected:
+            fill = QColor(pal['selection'])
+            fill.setAlpha(215 if pal['light'] else 160)
+            border = QColor(pal['accent'])
+            pen_w = 1.4
+        elif hovered:
+            fill = QColor(pal['raised'])
+            fill.setAlpha(185 if pal['light'] else 145)
+            border = QColor(pal['border_hi'])
+            pen_w = 1.0
+        else:
+            fill = QColor(pal['surface'])
+            fill.setAlpha(190 if pal['light'] else 120)
+            border = QColor(pal['border'])
+            pen_w = 1.0
+
+        painter.fillPath(path, fill)
+        painter.setPen(QPen(border, pen_w))
+        painter.drawPath(path)
+
+        status = str(action.get('status') or 'pending')
+        pill_fg = QColor(pal['success'] if status == 'approved' else (pal['danger'] if status == 'rejected' else pal['warn']))
+        pill_bg = QColor(pill_fg)
+        pill_bg.setAlpha(42)
+
+        pill_w = 68.0
+        pill_rect = QRectF(rect.right() - pill_w - 10.0, rect.top() + 9.0, pill_w, 18.0)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(pill_bg)
+        painter.drawRoundedRect(pill_rect, 9.0, 9.0)
+        painter.setPen(pill_fg)
+        painter.setFont(QFont(UI_FONT, 8, QFont.Bold))
+        painter.drawText(pill_rect, Qt.AlignCenter, status)
+
+        course = action.get('course') or 'Lecture'
+        kind = str(action.get('type') or 'finding').replace('_', ' ')
+        eyebrow = f'{course} · {kind}'
+        painter.setPen(QColor(pal['accent']))
+        painter.setFont(QFont(UI_FONT, 8, QFont.DemiBold))
+        painter.drawText(QRectF(rect.left() + 12.0, rect.top() + 9.0, max(40.0, pill_rect.left() - rect.left() - 18.0), 16.0),
+                         Qt.AlignVCenter | Qt.AlignLeft, eyebrow)
+
+        title = str(action.get('summary') or 'Untitled finding')
+        painter.setPen(QColor(pal['text']))
+        painter.setFont(QFont(UI_FONT, 10, QFont.DemiBold))
+        elided_title = painter.fontMetrics().elidedText(title, Qt.ElideRight, int(rect.width() - 24))
+        painter.drawText(QRectF(rect.left() + 12.0, rect.top() + 27.0, rect.width() - 24.0, 20.0),
+                         Qt.AlignVCenter | Qt.AlignLeft, elided_title)
+
+        ts = f"Timestamp: {_clock(action.get('t_start', 0))}"
+        painter.setPen(QColor(pal['muted']))
+        painter.setFont(QFont(UI_FONT, 8))
+        painter.drawText(QRectF(rect.left() + 12.0, rect.top() + 47.0, rect.width() - 24.0, 14.0),
+                         Qt.AlignVCenter | Qt.AlignLeft, ts)
+        painter.restore()
 
 
 class LectureActionScan(QThread):
@@ -68,8 +147,17 @@ class LectureReviewPage(QWidget):
         self._course, self._source_name, self._lecture_date = '', 'Lecture', None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 6, 0)
+        layout.setSpacing(10)
         heading = QHBoxLayout()
-        heading.addWidget(label('Review lecture actions', 'title'), 1)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_col.addWidget(label('Review lecture actions', 'title'))
+        intro = label('Verify the exact transcript quote and date before approving anything into your schedule.', 'muted')
+        intro.setWordWrap(True)
+        title_col.addWidget(intro)
+        heading.addLayout(title_col, 1)
+        self.pending_pill = role(QLabel('0 pending approval'), 'pillAccent')
+        heading.addWidget(self.pending_pill)
         self.scan_button = role(QPushButton('Analyze current lecture'), 'primary')
         self.scan_button.clicked.connect(self.analyze)
         self.scan_button.setEnabled(False)
@@ -79,35 +167,42 @@ class LectureReviewPage(QWidget):
         self.excerpt_button.clicked.connect(self._choose_excerpt)
         heading.addWidget(self.excerpt_button)
         layout.addLayout(heading)
-        intro = label('Muse Spark proposes actions. Check the transcript quote and interpretation before approving. '
-                      'Approved items stay local; deadlines appear in your Inbox and study actions in Today.')
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
         self.source_label = label('Record or import a timestamped lecture to begin.', 'muted')
         self.source_label.setTextFormat(Qt.PlainText)
         self.source_label.setWordWrap(True)
         layout.addWidget(self.source_label)
+
+        splitter = QSplitter(Qt.Horizontal)
+        left_panel = role(QFrame(), 'panel')
+        left_col = QVBoxLayout(left_panel)
+        left_col.setContentsMargins(10, 10, 10, 10)
+        left_col.setSpacing(8)
         self.filter = QComboBox()
         self.filter.addItem('Pending review', 'pending')
         self.filter.addItem('Approved', 'approved')
         self.filter.addItem('Rejected', 'rejected')
         self.filter.addItem('All findings', None)
         self.filter.currentIndexChanged.connect(self.reload)
-        layout.addWidget(self.filter)
-        splitter = QSplitter(Qt.Horizontal)
+        left_col.addWidget(self.filter)
         self.findings = QListWidget()
+        self.findings.setFrameShape(QFrame.NoFrame)
+        self.findings.setStyleSheet('QListWidget { background: transparent; border: none; padding: 0; }')
+        self.findings.setItemDelegate(ReviewFindingDelegate(self.findings))
         self.findings.setWordWrap(True)
         self.findings.setTextElideMode(Qt.ElideNone)
         self.findings.currentItemChanged.connect(self._selected)
-        splitter.addWidget(self.findings)
-        detail = QWidget()
+        left_col.addWidget(self.findings, 1)
+        splitter.addWidget(left_panel)
+
+        detail = role(QFrame(), 'panel')
         detail_layout = QVBoxLayout(detail)
-        detail_layout.setContentsMargins(8, 0, 0, 0)
+        detail_layout.setContentsMargins(16, 14, 16, 14)
+        detail_layout.setSpacing(8)
         self.finding_heading = label('', 'section')
         self.finding_heading.setTextFormat(Qt.PlainText)
         self.finding_heading.setWordWrap(True)
         detail_layout.addWidget(self.finding_heading)
-        self.change_summary = label('')
+        self.change_summary = label('', 'pillWarn')
         self.change_summary.setTextFormat(Qt.PlainText)
         self.change_summary.setWordWrap(True)
         detail_layout.addWidget(self.change_summary)
@@ -115,13 +210,14 @@ class LectureReviewPage(QWidget):
         self.interpretation.setTextFormat(Qt.PlainText)
         self.interpretation.setWordWrap(True)
         detail_layout.addWidget(self.interpretation)
-        self.evidence = QTextEdit()
+        detail_layout.addWidget(label('WHAT WAS SAID (SOURCE QUOTE)', 'eyebrow'))
+        self.evidence = role(QTextEdit(), 'quoteBox')
         self.evidence.setReadOnly(True)
         self.evidence.setPlaceholderText('Choose a finding to inspect its exact evidence.')
         detail_layout.addWidget(self.evidence, 1)
-        self.edit_fields = QWidget()
+        self.edit_fields = role(QFrame(), 'insetCard')
         edit_form = QFormLayout(self.edit_fields)
-        edit_form.setContentsMargins(0, 0, 0, 0)
+        edit_form.setContentsMargins(12, 10, 12, 10)
         self.title_edit = QLineEdit()
         self.title_edit.textEdited.connect(self._details_changed)
         self.course_edit = QLineEdit()
@@ -266,6 +362,9 @@ class LectureReviewPage(QWidget):
                 self.findings.setCurrentItem(item)
         if self.findings.currentRow() < 0 and rows:
             self.findings.setCurrentRow(0)
+        if hasattr(self, 'pending_pill'):
+            pending_total = sum(1 for r in rows if r.get('status') == 'pending')
+            self.pending_pill.setText(f'{pending_total} pending approval' if pending_total else f'{len(rows)} shown')
         self._selected()
 
     def _selected(self, *_):

@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDateTi
                             QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from annie.deadlines import DeadlineCandidate, DeadlineStore, TZ, extract_deadlines
+from annie.gui.animations import animate_dialog_in
 from annie.gui.design import apply_theme, label, role
 from annie.obligations import ObligationStore
 from annie.study_guide import SUPPORTED_EXTENSIONS, extract_study_source
@@ -124,6 +125,10 @@ class DeadlineInbox(QDialog):
             self.view_filter.setCurrentIndex(self.view_filter.findData('draft'))
         apply_theme(self)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _saved_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -140,6 +145,7 @@ class DeadlineInbox(QDialog):
         toolbar.addWidget(add)
         layout.addLayout(toolbar)
         self.saved_table = QTableWidget(0, 4)
+        self.saved_table.setShowGrid(False)
         self.saved_table.setHorizontalHeaderLabels(['Deadline', 'Course', 'Due (UTC+05)', 'Status'])
         self.saved_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.saved_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -152,7 +158,7 @@ class DeadlineInbox(QDialog):
         self.saved_table.itemSelectionChanged.connect(self._inspect_saved)
         self.saved_table.cellDoubleClicked.connect(lambda *_: self._edit_saved(self._selected_saved()))
         layout.addWidget(self.saved_table, 2)
-        self.saved_details = QTextEdit()
+        self.saved_details = role(QTextEdit(), 'quoteBox')
         self.saved_details.setReadOnly(True)
         self.saved_details.setPlaceholderText('Select a deadline to see its source and history.')
         layout.addWidget(self.saved_details, 1)

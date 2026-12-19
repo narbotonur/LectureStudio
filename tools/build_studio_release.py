@@ -18,9 +18,11 @@ MODULES = ('__init__', 'paths', 'platform_support', 'macos_support', 'macos_audi
            'prayer_times', 'prayer_startup', 'prayer_widget_main', 'desktop_pin',
            'transcription', 'meta_voice', 'meta_client', 'lecture_actions', 'lecture_archive', 'diarization', 'flashcard_review', 'daily_plan',
            'lecture_reconciliation', 'obligations', 'graph_lab', 'executable_lectures', 'campus_radar', 'campus_receiver',
-           'course_practice', 'lecture_ink', 'schedule_export', 'phone_inbox', 'activity_tracking', 'personal_budget')
+           'course_practice', 'lecture_ink', 'schedule_export', 'phone_inbox', 'activity_tracking', 'personal_budget',
+           'focus_audio', 'prayer_reminders', 'student_hub')
 GUI = ('__init__', 'design', 'meeting_window', 'studio_pages', 'studio_dock', 'week_calendar', 'study_timer', 'gpa_tracker', 'habit_tracker', 'weekly_planner', 'studio_setup', 'moodle_setup', 'deadline_inbox', 'studio_updates', 'prayer_widget', 'prayer_card', 'today', 'lecture_review', 'lecture_lab', 'lecture_library', 'audio_setup', 'flashcard_review', 'campus_radar',
-       'course_practice', 'lecture_ink', 'phone_inbox', 'app_activity', 'personal_budget')
+       'course_practice', 'lecture_ink', 'phone_inbox', 'app_activity', 'personal_budget',
+       'animations', 'flashcards_studio', 'startup_splash', 'student_hub')
 DENIED = ('token.json', 'credentials.json', 'annie_settings.json', 'study_sessions.sqlite3',
           'accounts.dpapi', 'calendar.dpapi', 'google-client.dpapi', 'moodle-calendar.dpapi', 'lecture_schedule_cache.json',
           'deadlines.json', 'weekly-plans.json', 'prayer-widget.json', 'prayer-times-cache.json')

@@ -1,4 +1,12 @@
-# Lecture Studio 1.0.0 · Calm Glass Workspace & Refined Prayer Widget
+# Lecture Studio 2.0.0 · Calm Glass 2.0, Flashcards Studio, Exams Hub & Focus Audio
+
+- **Flashcards Studio & Spaced Repetition (FSRS).** Dedicated full-page Flashcards Studio with deck creation, inline `{{c1::cloze}}` authoring, TSV import/export, **Flip (FSRS)** spaced repetition, **Type-Answer Recall**, **Multiple-Choice Quiz**, **Cram**, and **Weak cards** review modes.
+- **Exams & Insights Hub.** Exam countdown & readiness cards tied to course averages and flashcard mastery, a 20-week review activity heatmap, and a **Mistake Notebook** that turns logged errors straight into study cards.
+- **Floating Companion Dock & Centered Halo Orb.** Choose between *Velvet Two-Tier*, *Ultra-Slim Capsule*, and *Compact Badge* dock layouts alongside *Duotone Glass*, *Frosted Gem*, and *Adaptive Mono* portal icons, with automatic vertical edge docking and a dead-centered `68×68` Halo Orb.
+- **Focus Timer in Dock + 100% Local Ambient Audio.** Real-time synthesized Brown Noise, Soft Rain, and Pink Noise (`numpy` + `sounddevice`, zero internet/files), synced Focus Timer progress ring and Pause/Ambient controls in the Floating Mini Dock, and gentle pre-prayer break nudges.
+- **Bismillah Intro & Calm Glass Alerts.** Animated *"Say Bismillah to start your day"* welcome splash plus Calm Glass pre-prayer wudu alerts and class/meeting notifications.
+
+## Lecture Studio 1.0.0 · Calm Glass Workspace & Refined Prayer Widget
 
 - **Calm Glass 2.0 interface.** Unified flush top bar (`Ctrl+K` command palette, quick Record button, `Local-first` badge, custom app icon), collapsible left sidebar, live synced Namaz mini-card with progress bar, and refreshed **Home & Today** dashboard with recent lectures and pending findings overview.
 - **4 live switchable themes.** Switch between **Midnight Glass**, **Obsidian Emerald**, **Warm Dusk**, and **Daylight Paper** in Settings or the Command Palette with instant live updates and persistent preference saving.

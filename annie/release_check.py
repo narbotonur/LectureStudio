@@ -73,7 +73,7 @@ def run(check_secrets=True):
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
     app.processEvents()
-    check(window.stack.count() == 16 and window.home_page.isVisibleTo(window), 'Studio home or workspace missing')
+    check(window.stack.count() == 18 and window.home_page.isVisibleTo(window), 'Studio home or workspace missing')
     window._switch_tab(5)
     from annie.graph_lab import run_lab
     experiment = run_lab({'nodes': ['A', 'B', 'C'], 'directed': True, 'start': 'A', 'target': 'C',
@@ -109,6 +109,12 @@ def run(check_secrets=True):
     check(not _qr_code('http://127.0.0.1:12345/example/').isNull(), 'Phone transfer QR renderer failed')
     _, review = Scheduler().review_card(Card(), Rating.Good)
     check(review.rating == Rating.Good, 'Flashcard scheduler failed')
+    from annie.focus_audio import AmbientSoundEngine
+    audio = AmbientSoundEngine(dry_run=True)
+    check(audio.set_mode('brown') and audio.is_playing, 'Ambient focus audio engine failed')
+    audio.stop()
+    window._switch_tab(16)
+    window._switch_tab(17)
     window.close()
     dock = StudioDock()
     check((Path(__file__).parent / 'gui/assets/portals/moodle-symbol.svg').is_file(), 'Dock asset missing')

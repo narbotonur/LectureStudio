@@ -145,13 +145,25 @@ def main(watch_only=None):
         update_service.start_automatic()
 
     if not watch_only:
+        from annie import config as cfg
+
         def routed(action):
             if action == 'show' and studio_holder[0] is None:
                 # An existing process owns the window; this launcher can exit.
                 begin_shutdown()
         router.delivered.connect(routed)
         router.error.connect(lambda message: (print(message), begin_shutdown()))
-        QTimer.singleShot(0, router.request)
+
+        def launch_studio():
+            if not cfg.STARTUP_SPLASH_ENABLED:
+                router.request()
+                return
+            from annie.gui.startup_splash import BismillahSplash
+            splash = BismillahSplash()
+            app._startup_splash = splash
+            splash.play(on_finished=router.request, duration_ms=1950)
+
+        QTimer.singleShot(0, launch_studio)
 
     def final_cleanup():
         controller.stop()

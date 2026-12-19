@@ -10,7 +10,8 @@ from PyQt5.QtWidgets import (QActionGroup, QComboBox, QDialog, QDialogButtonBox,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
     QPushButton, QShortcut, QSizePolicy, QSlider, QTextEdit, QVBoxLayout, QWidget)
 
-from annie.gui.design import MUTED, label, role
+from annie.gui.animations import animate_dialog_in
+from annie.gui.design import current_palette, label, role
 from annie.lecture_archive import library_entries, search_library
 
 
@@ -54,6 +55,10 @@ class LectureLibrary(QDialog):
         self.query.textChanged.connect(lambda: self.search_delay.start())
         self.results.itemActivated.connect(self._open)
         self._search()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
 
     def _search(self):
         self.results.clear()
@@ -101,6 +106,10 @@ class LectureDetails(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _save(self):
         values = {key: field.text().strip() for key, field in self.fields.items()}
         try:
@@ -144,6 +153,7 @@ class TranscriptTools(QWidget):
     cancel_requested = pyqtSignal()
     export_requested = pyqtSignal()
     position_changed = pyqtSignal(float)
+    bookmark_jump = pyqtSignal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -162,35 +172,45 @@ class TranscriptTools(QWidget):
         self.title.set_title('Transcript')
         top.addWidget(self.title, 1)
         relink = role(QPushButton('Link audio…'), 'quiet')
+        relink.setMinimumWidth(0)
         relink.clicked.connect(self._relink)
         top.addWidget(relink)
         self.diarize = role(QPushButton('Label speakers…'), 'quiet')
+        self.diarize.setMinimumWidth(0)
         self.diarize.clicked.connect(self.analyze_requested.emit)
         top.addWidget(self.diarize)
         self.cancel = QPushButton('Cancel')
+        self.cancel.setMinimumWidth(0)
         self.cancel.clicked.connect(self.cancel_requested.emit)
         self.cancel.hide()
         top.addWidget(self.cancel)
         self.export = role(QPushButton('Export…'), 'quiet')
+        self.export.setMinimumWidth(0)
         self.export.clicked.connect(self.export_requested.emit)
         top.addWidget(self.export)
         layout.addLayout(top)
         transport = role(QFrame(), 'transport')
-        playback = QHBoxLayout(transport)
-        playback.setContentsMargins(8, 4, 10, 4)
-        playback.setSpacing(10)
-        self.play = QPushButton('Play')
-        self.play.setObjectName('transcriptPlay')
-        self.play.setMinimumWidth(64)
+        transport_col = QVBoxLayout(transport)
+        transport_col.setContentsMargins(10, 6, 10, 6)
+        transport_col.setSpacing(6)
+        playback = QHBoxLayout()
+        playback.setContentsMargins(0, 0, 0, 0)
+        playback.setSpacing(8)
+        self.play = role(QPushButton('▶'), 'circlePlay')
+        self.play.setFixedSize(34, 34)
+        self.play.setAccessibleName('Play')
+        self.play.setToolTip('Play or pause lecture audio')
         self.play.clicked.connect(self._play)
         playback.addWidget(self.play)
-        self.seek = QSlider(Qt.Horizontal)
-        self.seek.setObjectName('transcriptSeek')
-        self.seek.setAccessibleName('Playback position')
-        playback.addWidget(self.seek, 1)
         self.position = label('00:00', 'studioStatus')
         playback.addWidget(self.position)
+        self.seek = QSlider(Qt.Horizontal)
+        self.seek.setObjectName('transcriptSeek')
+        self.seek.setMinimumWidth(40)
+        self.seek.setAccessibleName('Playback position')
+        playback.addWidget(self.seek, 1)
         self.speed = role(QPushButton('1×'), 'quiet')
+        self.speed.setMinimumWidth(0)
         self.speed.setAccessibleName('Playback speed')
         self.speed.setToolTip('Change playback speed')
         rate_menu = QMenu(self.speed)
@@ -205,10 +225,19 @@ class TranscriptTools(QWidget):
         self.speed.setMenu(rate_menu)
         playback.addWidget(self.speed)
         self.bookmarks = role(QPushButton('Bookmarks…'), 'quiet')
+        self.bookmarks.setMinimumWidth(0)
         playback.addWidget(self.bookmarks)
         self.find = role(QPushButton('Find…'), 'quiet')
+        self.find.setMinimumWidth(0)
         self.find.setToolTip('Find text in this transcript')
         playback.addWidget(self.find)
+        transport_col.addLayout(playback)
+        self._bookmark_strip = QWidget()
+        self._bookmark_layout = QHBoxLayout(self._bookmark_strip)
+        self._bookmark_layout.setContentsMargins(0, 0, 0, 0)
+        self._bookmark_layout.setSpacing(6)
+        self._bookmark_strip.hide()
+        transport_col.addWidget(self._bookmark_strip)
         layout.addWidget(transport)
         self.status = label('')
         self.status.setWordWrap(True)
@@ -235,7 +264,7 @@ class TranscriptTools(QWidget):
             self.player.playbackRateChanged.connect(self._rate_changed)
             self.player.mediaStatusChanged.connect(self._restore_rate)
             self.player.stateChanged.connect(lambda state: self.play.setText(
-                'Pause' if state == QMediaPlayer.PlayingState else 'Play'))
+                '⏸' if state == QMediaPlayer.PlayingState else '▶'))
             self.player.error.connect(lambda _: self.set_status(self.player.errorString()))
             self.seek.sliderMoved.connect(self._manual_seek)
         except (ImportError, RuntimeError, OSError):
@@ -269,6 +298,29 @@ class TranscriptTools(QWidget):
             self.set_status('' if available else 'Link the recording to play or label speakers.')
         if document.get('segments') and not document.get('complete') and available:
             self.set_status('Partial transcript · the linked audio is available.')
+        self._refresh_bookmark_chips()
+
+    def _refresh_bookmark_chips(self):
+        while self._bookmark_layout.count():
+            item = self._bookmark_layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        marks = sorted((self.document or {}).get('bookmarks', []), key=lambda m: m.get('start', 0))[:4]
+        if not marks:
+            self._bookmark_strip.hide()
+            return
+        for mark in marks:
+            start = float(mark.get('start', 0))
+            title = str(mark.get('title') or 'Bookmark')[:22]
+            btn = role(QPushButton(f'⚑ {playback_time(start)} {title}'.replace('&', '&&')), 'bookmarkChip')
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, s=start: self.bookmark_jump.emit(s))
+            self._bookmark_layout.addWidget(btn)
+        self._bookmark_layout.addStretch(1)
+        self._bookmark_strip.show()
 
     def _relink(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Link lecture audio', '',
@@ -496,18 +548,19 @@ class TranscriptNavigator(QWidget):
         return cursor
 
     def _paint_selections(self):
+        pal = current_palette()
         selections = []
         if self._active:
             playing = QTextEdit.ExtraSelection()
             playing.cursor = self._select(self._active)
             playing.format.setProperty(QTextFormat.FullWidthSelection, True)
-            playing.format.setBackground(QColor('#29463F'))
+            playing.format.setBackground(QColor(pal['selection']))
             selections.append(playing)
         if self._match is not None:
             found = QTextEdit.ExtraSelection()
             found.cursor = self._select(self._hits[self._match])
-            found.format.setBackground(QColor('#E4C07B'))
-            found.format.setForeground(QColor('#1A201E'))
+            found.format.setBackground(QColor(pal['warn']))
+            found.format.setForeground(QColor('#0F172A'))
             selections.append(found)
         self.view.setExtraSelections(selections)
 
@@ -517,7 +570,7 @@ class SpeakerFilter(QComboBox):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(MUTED), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setPen(QPen(QColor(current_palette()['muted']), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         center_x = self.width() - 15
         center_y = self.height() / 2
         painter.drawPolyline(QPolygonF([QPointF(center_x - 4, center_y - 2),
@@ -571,6 +624,10 @@ class TranscriptBookmarks(QDialog):
         self.items.currentRowChanged.connect(self._update_actions)
         self._refresh()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
+
     def _refresh(self, index=0):
         self.items.clear()
         for mark in self.bookmarks:
@@ -622,7 +679,19 @@ class SpeakerPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        layout = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(5)
+        self._pill_strip = QWidget()
+        self._pill_layout = QHBoxLayout(self._pill_strip)
+        self._pill_layout.setContentsMargins(0, 0, 0, 0)
+        self._pill_layout.setSpacing(6)
+        self._pill_buttons = {}
+        self._pill_strip.hide()
+        outer.addWidget(self._pill_strip)
+
+        row_w = QWidget()
+        layout = QHBoxLayout(row_w)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
         self.filters = role(SpeakerFilter(), 'speakerFilter')
@@ -648,10 +717,48 @@ class SpeakerPanel(QWidget):
         self.edit.clicked.connect(self.edit_requested.emit)
         for button in (self.sample, self.manage, self.assign, self.edit):
             layout.addWidget(button)
+        outer.addWidget(row_w)
         self.has_audio = False
         self.editable = True
         self.speaker_count = 0
         self.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, '_pill_strip'):
+            self._pill_strip.setVisible(bool(self._pill_buttons) and event.size().width() >= 480)
+
+    def _select_pill(self, value):
+        idx = self.filters.findData(value)
+        if idx >= 0:
+            self.filters.setCurrentIndex(idx)
+
+    def _rebuild_pills(self, counts, names):
+        while self._pill_layout.count():
+            item = self._pill_layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._pill_buttons = {}
+        if not counts:
+            self._pill_strip.hide()
+            return
+        items = [('All speakers', 'all')]
+        for spk in list(counts)[:4]:
+            items.append((str(names.get(spk, spk))[:18], f'speaker:{spk}'))
+        cur = self.filters.currentData() or 'all'
+        for txt, val in items:
+            btn = role(QPushButton(txt.replace('&', '&&')), 'chip')
+            btn.setCheckable(True)
+            btn.setChecked(val == cur)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, v=val: self._select_pill(v))
+            self._pill_layout.addWidget(btn)
+            self._pill_buttons[val] = btn
+        self._pill_layout.addStretch(1)
+        self._pill_strip.setVisible(self.width() >= 480 or not self.isVisible())
 
     def selection(self):
         value = self.filters.currentData() or 'all'
@@ -677,10 +784,14 @@ class SpeakerPanel(QWidget):
         self.has_audio = has_audio
         self.editable = editable
         self.speaker_count = len(counts)
+        self._rebuild_pills(counts, names)
         self.setVisible(bool(total))
         self._sync_buttons()
 
     def _change_filter(self):
+        cur = self.filters.currentData() or 'all'
+        for val, btn in getattr(self, '_pill_buttons', {}).items():
+            btn.setChecked(val == cur)
         self._sync_buttons()
         self.filter_changed.emit()
 

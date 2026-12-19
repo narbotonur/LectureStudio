@@ -23,19 +23,22 @@ from PyQt5.QtWidgets import (
     QComboBox, QFrame, QWidget, QSizePolicy, QApplication, QLineEdit,
     QFileDialog, QMessageBox, QStackedWidget, QSplitter, QListWidget, QListWidgetItem,
     QTimeEdit, QDateEdit, QScrollArea, QMenu, QBoxLayout, QShortcut,
-    QInputDialog, QProgressBar
+    QInputDialog, QProgressBar, QStyle, QStyledItemDelegate
 )
+from annie.gui.animations import (GlassInteractiveFrame, animate_height, animate_width,
+                                  animations_enabled, fade_in_widget, pulse_flip)
 from annie.gui.design import (STUDIO_THEME_LABELS, StudioShellSurface, apply_theme,
                               current_palette, current_theme_name, label, role,
-                              set_studio_theme, studio_icon)
+                              set_studio_theme, studio_icon, vector_icon)
 from annie.gui.lecture_library import (LectureDetails, LectureLibrary, SpeakerPanel, TranscriptBookmarks,
                                        TranscriptNavigator, TranscriptTools, playback_time, timestamp)
-from annie.gui.studio_pages import StudioCommands, StudioHome, ThemePickerCard
+from annie.gui.studio_pages import (FloatingDockSettingsCard, NotificationsAndIntroCard,
+                                    SettingsOverviewGrid, StudioCommands, StudioHome, ThemePickerCard)
 from annie.lecture_archive import library_entries, load_transcript, save_lecture
 from annie.paths import DATA_DIR
 
 from PyQt5.QtCore import (
-    QAbstractAnimation, QEasingCurve, QPropertyAnimation, Qt, pyqtSignal,
+    QAbstractAnimation, QEasingCurve, QParallelAnimationGroup, QPropertyAnimation, QVariantAnimation, Qt, pyqtSignal,
     QTimer, QRectF, QDate, QTime, QThread, QEvent, QSize,
 )
 from PyQt5.QtGui import (QTextCursor, QTextBlockFormat, QTextCharFormat, QFont, QPainter, QColor,
@@ -50,35 +53,175 @@ LECTURE_PAGES = (0, 1, 2)
 HOME_PAGE = 13
 LECTURE_TOOLS_PAGE = 14
 SETTINGS_PAGE = 15
+FLASHCARDS_PAGE = 16
+STUDENT_HUB_PAGE = 17
+
+
+class CommandPaletteDelegate(QStyledItemDelegate):
+    """Paints Calm Glass command palette rows with left title and right hint."""
+    def sizeHint(self, option, index):
+        sz = super().sizeHint(option, index)
+        return QSize(sz.width(), 40)
+
+    def paint(self, painter, option, index):
+        pal = current_palette()
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(2, 2, -2, -2)
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        if selected or hovered:
+            bg = QColor(pal['accent'])
+            bg.setAlpha(44 if selected else 22)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 10.0, 10.0)
+            painter.fillPath(path, bg)
+            if selected:
+                bd = QColor(pal['accent'])
+                bd.setAlpha(110)
+                painter.setPen(QPen(bd, 1.0))
+                painter.drawPath(path)
+
+        data = index.data(Qt.UserRole) or (index.data(Qt.DisplayRole) or '', '')
+        title, hint = data[0], data[1]
+        hint_w = min(170.0, rect.width() * 0.36)
+        title_rect = QRectF(rect.left() + 12, rect.top(), max(60.0, rect.width() - hint_w - 22), rect.height())
+        hint_rect = QRectF(rect.right() - hint_w - 12, rect.top(), hint_w, rect.height())
+
+        painter.setPen(QColor(pal['text']))
+        painter.setFont(QFont(UI_FONT, 9, QFont.DemiBold))
+        elided_title = painter.fontMetrics().elidedText(title, Qt.ElideRight, int(title_rect.width()))
+        painter.drawText(title_rect, Qt.AlignVCenter | Qt.AlignLeft, elided_title)
+
+        painter.setPen(QColor(pal['accent'] if selected else pal['muted']))
+        painter.setFont(QFont(UI_FONT, 8, QFont.Medium))
+        painter.drawText(hint_rect, Qt.AlignVCenter | Qt.AlignRight, hint)
+        painter.restore()
 
 
 class CommandPaletteDialog(QDialog):
-    """Keyboard-first Ctrl+K launcher for Studio screens, actions, and themes."""
+    """Frameless Calm Glass Ctrl+K launcher for Studio screens, lectures, actions, and themes."""
     def __init__(self, actions, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Command palette')
-        self.setMinimumWidth(460)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedWidth(560)
         self._actions = list(actions)
         self._filtered = list(actions)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        self._surface = QWidget()
+        layout = QVBoxLayout(self._surface)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        top = QWidget()
+        top_row = QHBoxLayout(top)
+        top_row.setContentsMargins(14, 10, 12, 10)
+        top_row.setSpacing(10)
+        self._search_icon = QLabel()
+        self._search_icon.setFixedSize(18, 18)
+        top_row.addWidget(self._search_icon)
 
         self.query = QLineEdit()
-        self.query.setPlaceholderText('Search screens, recording, library, phone QR, themes…')
+        self.query.setPlaceholderText('Jump to screen, lecture, deadline, recording, theme…')
+        self.query.setStyleSheet('QLineEdit { background: transparent; border: none; padding: 4px 0; font-size: 13px; }')
         self.query.textChanged.connect(self._filter)
         self.query.returnPressed.connect(self._run_selected)
-        layout.addWidget(self.query)
+        self.query.installEventFilter(self)
+        top_row.addWidget(self.query, 1)
+
+        esc_btn = role(QPushButton('Esc'), 'quiet')
+        esc_btn.setFixedHeight(26)
+        esc_btn.clicked.connect(self.reject)
+        top_row.addWidget(esc_btn)
+        layout.addWidget(top)
+
+        div = role(QFrame(), 'sidebarDivider')
+        div.setFixedHeight(1)
+        layout.addWidget(div)
 
         self.results = QListWidget()
-        self.results.setMinimumHeight(240)
+        self.results.setMinimumHeight(250)
+        self.results.setMaximumHeight(340)
+        self.results.setFrameShape(QFrame.NoFrame)
+        pal = current_palette()
+        self.results.setStyleSheet(
+            f'QListWidget {{ background: transparent; border: none; padding: 6px; outline: none; }}'
+            f'QScrollBar:vertical {{ width: 5px; background: transparent; margin: 4px 2px 4px 0; }}'
+            f'QScrollBar::handle:vertical {{ background: {pal["border_hi_rgba"]}; border-radius: 2px; min-height: 24px; }}'
+            f'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}'
+            f'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}'
+        )
+        self.results.setItemDelegate(CommandPaletteDelegate(self.results))
         self.results.itemActivated.connect(lambda _item: self._run_selected())
         self.results.itemClicked.connect(lambda _item: self._run_selected())
         layout.addWidget(self.results, 1)
+        outer.addWidget(self._surface)
 
-        apply_theme(self)
+        pal = current_palette()
+        self._search_icon.setPixmap(vector_icon('search', pal['accent'], 18).pixmap(18, 18))
         self._filter('')
+        if parent is not None and parent.isVisible():
+            geo = parent.geometry()
+            self.adjustSize()
+            x = geo.center().x() - self.width() // 2
+            y = geo.top() + max(48, int(geo.height() * 0.12))
+            self.move(x, y)
+        self._open_anim = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.testAttribute(Qt.WA_DontShowOnScreen) or (self.parent() and self.parent().testAttribute(Qt.WA_DontShowOnScreen)):
+            return
+        target = self.geometry()
+        start = target.translated(0, -10)
+        self.setGeometry(start)
+        self.setWindowOpacity(0.0)
+        grp = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(self, b'windowOpacity', grp)
+        fade.setDuration(160)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.OutCubic)
+        glide = QPropertyAnimation(self, b'geometry', grp)
+        glide.setDuration(170)
+        glide.setStartValue(start)
+        glide.setEndValue(target)
+        glide.setEasingCurve(QEasingCurve.OutCubic)
+        grp.addAnimation(fade)
+        grp.addAnimation(glide)
+        self._open_anim = grp
+        grp.finished.connect(lambda: setattr(self, '_open_anim', None))
+        grp.start(QAbstractAnimation.DeleteWhenStopped)
+
+    def paintEvent(self, event):
+        pal = current_palette()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(8, 8, -8, -8)
+        bg = QColor(pal['surface'])
+        bg.setAlpha(246 if pal['light'] else 238)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 16.0, 16.0)
+        p.fillPath(path, bg)
+        p.setPen(QPen(QColor(pal['border_hi']), 1.4))
+        p.drawPath(path)
+
+    def eventFilter(self, watched, event):
+        if watched is self.query and event.type() == QEvent.KeyPress:
+            if event.key() == Qt.Key_Down and self.results.count():
+                self.results.setCurrentRow((self.results.currentRow() + 1) % self.results.count())
+                return True
+            if event.key() == Qt.Key_Up and self.results.count():
+                self.results.setCurrentRow((self.results.currentRow() - 1) % self.results.count())
+                return True
+            if event.key() == Qt.Key_Escape:
+                self.reject()
+                return True
+        return super().eventFilter(watched, event)
 
     def _filter(self, text):
         q = text.strip().casefold()
@@ -89,6 +232,7 @@ class CommandPaletteDialog(QDialog):
         ]
         for title, hint, _fn in self._filtered:
             item = QListWidgetItem(f'{title}   ·   {hint}')
+            item.setData(Qt.UserRole, (title, hint))
             self.results.addItem(item)
         if self._filtered:
             self.results.setCurrentRow(0)
@@ -99,6 +243,243 @@ class CommandPaletteDialog(QDialog):
             callback = self._filtered[row][2]
             self.accept()
             callback()
+
+
+class AutoStatusLabel(QLabel):
+    """QLabel whose text updates notify the parent status banner automatically."""
+
+    def __init__(self, on_change=None, parent=None):
+        super().__init__(parent)
+        self._on_change = on_change
+
+    def setText(self, text):
+        super().setText(text)
+        if callable(self._on_change):
+            self._on_change()
+
+
+class TranscriptCardDelegate(QStyledItemDelegate):
+    """Paints HTML Calm Glass transcript passage cards for the Lectures split view."""
+
+    def sizeHint(self, option, index):
+        data = index.data(Qt.UserRole) or {}
+        text = str(data.get('text') or '')
+        w = max(220, int(option.rect.width()) - 32 if option.rect.width() > 60 else 360)
+        fm = option.fontMetrics
+        rect = fm.boundingRect(0, 0, w, 2000, Qt.TextWordWrap | Qt.AlignLeft, text)
+        return QSize(w, max(62, rect.height() + 42))
+
+    def paint(self, painter, option, index):
+        pal = current_palette()
+        data = index.data(Qt.UserRole) or {}
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(2, 3, -2, -3)
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        active_play = bool(data.get('active'))
+
+        path = QPainterPath()
+        path.addRoundedRect(rect, 12.0, 12.0)
+        if active_play or selected:
+            bg = QColor(pal['accent'])
+            bg.setAlpha(42 if pal['light'] else 44)
+            bd = QColor(pal['accent'])
+            bd.setAlpha(155)
+        elif hovered:
+            bg = QColor(255, 255, 255, 240 if pal['light'] else 20)
+            bd = QColor(pal['border_hi'])
+        else:
+            bg = QColor(255, 255, 255, 210 if pal['light'] else 11)
+            bd = QColor(pal['border'])
+            bd.setAlpha(140)
+        painter.fillPath(path, bg)
+        painter.setPen(QPen(bd, 1.15 if (active_play or selected) else 1.0))
+        painter.drawPath(path)
+
+        time_txt = f"▶ {data.get('time', '00:00')}"
+        speaker_txt = str(data.get('speaker') or '')
+        bookmark_txt = str(data.get('bookmark') or '')
+        body_txt = str(data.get('text') or '')
+
+        top_y = rect.top() + 8
+        painter.setFont(QFont(UI_FONT, 8, QFont.Bold))
+        painter.setPen(QColor(pal['accent']))
+        tm_w = painter.fontMetrics().horizontalAdvance(time_txt) + 4
+        painter.drawText(QRectF(rect.left() + 11, top_y, tm_w, 18), Qt.AlignVCenter | Qt.AlignLeft, time_txt)
+
+        cur_x = rect.left() + 11 + tm_w + 6
+        if speaker_txt:
+            painter.setPen(QColor(pal['text']))
+            painter.setFont(QFont(UI_FONT, 8, QFont.DemiBold))
+            sp_w = min(150, painter.fontMetrics().horizontalAdvance(speaker_txt) + 4)
+            painter.drawText(QRectF(cur_x, top_y, sp_w, 18), Qt.AlignVCenter | Qt.AlignLeft, speaker_txt)
+            cur_x += sp_w + 6
+
+        if bookmark_txt:
+            b_label = f'⚑ {bookmark_txt}'[:20]
+            painter.setFont(QFont(UI_FONT, 8, QFont.DemiBold))
+            bw = painter.fontMetrics().horizontalAdvance(b_label) + 12
+            brect = QRectF(cur_x, top_y + 1, bw, 16)
+            bcol = QColor(pal['warn'])
+            bcol.setAlpha(42)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(bcol)
+            painter.drawRoundedRect(brect, 5.0, 5.0)
+            painter.setPen(QColor(pal['warn']))
+            painter.drawText(brect, Qt.AlignCenter, b_label)
+
+        painter.setPen(QColor(pal['muted']))
+        painter.setFont(QFont(UI_FONT, 8))
+        painter.drawText(QRectF(rect.right() - 56, top_y, 46, 18), Qt.AlignVCenter | Qt.AlignRight, 'F2 Edit')
+
+        body_rect = QRectF(rect.left() + 11, top_y + 22, max(40.0, rect.width() - 22), max(18.0, rect.height() - 34))
+        painter.setPen(QColor(pal['text'] if (active_play or selected) else pal['muted']))
+        painter.setFont(QFont(UI_FONT, 9))
+        painter.drawText(body_rect, Qt.TextWordWrap | Qt.AlignTop | Qt.AlignLeft, body_txt)
+        painter.restore()
+
+
+class CommandSearchTrigger(QPushButton):
+    """Topbar search pill with icon, muted label, animated hover rim, and Ctrl+K keycap badge."""
+    def __init__(self, parent=None):
+        super().__init__('', parent)
+        self.setObjectName('cmdTrigger')
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName('Search lectures and commands (Ctrl+K)')
+        self._hover_t = 0.0
+        self._hover_anim = None
+
+    def _animate_hover(self, target):
+        if self._hover_anim is not None:
+            self._hover_anim.stop()
+            self._hover_anim = None
+        if not animations_enabled(self) or not self.isVisible():
+            self._hover_t = float(target)
+            self.update()
+            return
+        anim = QVariantAnimation(self)
+        anim.setDuration(140)
+        anim.setStartValue(self._hover_t)
+        anim.setEndValue(float(target))
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda v: (setattr(self, '_hover_t', float(v)), self.update()))
+        anim.finished.connect(lambda: setattr(self, '_hover_anim', None))
+        self._hover_anim = anim
+        anim.start(QAbstractAnimation.DeleteWhenStopped)
+
+    def enterEvent(self, event):
+        self._animate_hover(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_hover(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        pal = current_palette()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self._hover_t > 0.01:
+            glow = QColor(pal['accent'])
+            glow.setAlpha(int(120 * self._hover_t))
+            p.setPen(QPen(glow, 1.1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8), 10.0, 10.0)
+        h = self.height()
+        icon_pm = vector_icon('search', pal['accent'] if self._hover_t > 0.4 else pal['muted'], 15).pixmap(15, 15)
+        p.drawPixmap(11, (h - 15) // 2, icon_pm)
+
+        key_w, key_h = 46, 20
+        key_rect = QRectF(self.width() - key_w - 8, (h - key_h) / 2.0, key_w, key_h)
+        k_bg = QColor(pal['surface'])
+        k_bg.setAlpha(210)
+        p.setPen(QPen(QColor(pal['border']), 1.0))
+        p.setBrush(k_bg)
+        p.drawRoundedRect(key_rect, 6.0, 6.0)
+        p.setPen(QColor(pal['muted']))
+        p.setFont(QFont(UI_FONT, 8, QFont.DemiBold))
+        p.drawText(key_rect, Qt.AlignCenter, 'Ctrl K')
+
+        text_rect = QRectF(32, 0, max(40.0, key_rect.left() - 38), h)
+        p.setPen(QColor(pal['text'] if self._hover_t > 0.5 else pal['muted']))
+        p.setFont(QFont(UI_FONT, 9))
+        elided = p.fontMetrics().elidedText('Search lectures, transcripts, deadlines, commands…', Qt.ElideRight, int(text_rect.width()))
+        p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+
+class NavItemButton(QPushButton):
+    """Sidebar navigation item supporting a subtle hover glow and right-aligned count badge."""
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self._badge = ''
+        self._hover_t = 0.0
+        self._hover_anim = None
+
+    def set_badge(self, text):
+        text = str(text or '')
+        if self._badge != text:
+            self._badge = text
+            self.update()
+
+    def _animate_hover(self, target):
+        if self._hover_anim is not None:
+            self._hover_anim.stop()
+            self._hover_anim = None
+        if self.testAttribute(Qt.WA_DontShowOnScreen) or not self.isVisible():
+            self._hover_t = target
+            self.update()
+            return
+        anim = QVariantAnimation(self)
+        anim.setDuration(140)
+        anim.setStartValue(self._hover_t)
+        anim.setEndValue(target)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda v: (setattr(self, '_hover_t', float(v)), self.update()))
+        anim.finished.connect(lambda: setattr(self, '_hover_anim', None))
+        self._hover_anim = anim
+        anim.start(QAbstractAnimation.DeleteWhenStopped)
+
+    def enterEvent(self, event):
+        self._animate_hover(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_hover(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        pal = current_palette()
+        if self._hover_t > 0.01 and not self.isChecked():
+            gp = QPainter(self)
+            gp.setRenderHint(QPainter.Antialiasing)
+            col = QColor(pal['accent'])
+            col.setAlpha(int(18 * self._hover_t))
+            gp.setPen(Qt.NoPen)
+            gp.setBrush(col)
+            gp.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10.0, 10.0)
+        super().paintEvent(event)
+        if self.isChecked():
+            ap = QPainter(self)
+            ap.setRenderHint(QPainter.Antialiasing)
+            ap.setPen(Qt.NoPen)
+            ap.setBrush(QColor(pal['accent']))
+            ap.drawRoundedRect(QRectF(3.0, 8.0, 3.0, max(8.0, self.height() - 16.0)), 1.5, 1.5)
+        if not self._badge or self.width() < 120:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        bw = max(20.0, len(self._badge) * 7.5 + 10.0)
+        bh = 18.0
+        rect = QRectF(self.width() - bw - 10.0, (self.height() - bh) / 2.0, bw, bh)
+        bg = QColor(pal['accent_strong'] if self.isChecked() else pal['surface'])
+        p.setPen(Qt.NoPen)
+        p.setBrush(bg)
+        p.drawRoundedRect(rect, 6.0, 6.0)
+        p.setPen(QColor(pal['accent_ink'] if self.isChecked() else pal['muted']))
+        p.setFont(QFont(UI_FONT, 8, QFont.Bold))
+        p.drawText(rect, Qt.AlignCenter, self._badge)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -467,15 +848,22 @@ class ResponsiveComboBox(QComboBox):
 
 
 class StudioStack(QStackedWidget):
-    """Keeps page switching independent of the minimum size of hidden pages."""
+    """Keeps page switching independent of hidden page heights and smoothly fades transitions."""
 
     def minimumSizeHint(self):
         return QSize(0, 0)
+
+    def setCurrentIndex(self, index):
+        prev = self.currentIndex()
+        super().setCurrentIndex(index)
+        if prev != index and self.isVisible():
+            fade_in_widget(self.currentWidget(), duration=130, start_opacity=0.65)
 
     def addScrollableWidget(self, page):
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.viewport().setAutoFillBackground(False)
         page.setObjectName('homeContent')
         scroll.viewport().setObjectName('homeContent')
@@ -525,6 +913,9 @@ class MeetingWindow(QDialog):
         self._last_lecture_page = 0
         self._jobs = set()
         self._mini_dock = None
+        self._preview_splash = None
+        self._preview_prayer_popup = None
+        self._preview_event_prompt = None
         self._restore_maximized = False
         self._entrance_played = False
         self._window_animation = None
@@ -548,13 +939,14 @@ class MeetingWindow(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Unified Calm Glass 2.0 Top Bar
+        # Unified Calm Glass 2.0 Top Bar (56px exact HTML match)
         self.header_panel = role(QFrame(), "studioHeader")
+        self.header_panel.setFixedHeight(56)
         header = QHBoxLayout(self.header_panel)
-        header.setContentsMargins(14, 8, 14, 8)
+        header.setContentsMargins(14, 0, 14, 0)
         header.setSpacing(10)
 
-        self.rail_toggle_btn = QPushButton("☰")
+        self.rail_toggle_btn = QPushButton("")
         self.rail_toggle_btn.setObjectName("studioUtilityButton")
         self.rail_toggle_btn.setFixedSize(32, 32)
         self.rail_toggle_btn.setToolTip("Collapse or expand sidebar")
@@ -569,72 +961,106 @@ class MeetingWindow(QDialog):
         header.addWidget(brand_mark)
 
         heading = role(QLabel("Lecture Studio"), "studioTitle")
+        header.addWidget(heading)
         self.local_badge = role(QLabel("● Local-first"), "localBadge")
-        title_top = QHBoxLayout()
-        title_top.setContentsMargins(0, 0, 0, 0)
-        title_top.setSpacing(8)
-        title_top.addWidget(heading)
-        title_top.addWidget(self.local_badge)
-        title_top.addStretch(1)
-        title_column = QVBoxLayout()
-        title_column.setSpacing(1)
-        title_column.addLayout(title_top)
-        self.operation_status = QLabel()
-        self.operation_status.setWordWrap(True)
-        self.operation_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        role(self.operation_status, "studioStatus")
-        title_column.addWidget(self.operation_status)
-        self.capture_status = label('', 'studioStatus')
-        self.capture_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.capture_status.hide()
-        title_column.addWidget(self.capture_status)
-        header.addLayout(title_column, 1)
+        header.addWidget(self.local_badge)
 
-        self.cmd_trigger = QPushButton("Search lectures, commands…   Ctrl+K")
-        self.cmd_trigger.setObjectName("cmdTrigger")
-        self.cmd_trigger.setMinimumWidth(210)
-        self.cmd_trigger.setMaximumWidth(340)
-        self.cmd_trigger.setFixedHeight(34)
+        header.addStretch(1)
+
+        self.cmd_trigger = CommandSearchTrigger()
+        self.cmd_trigger.setMinimumWidth(240)
+        self.cmd_trigger.setMaximumWidth(400)
+        self.cmd_trigger.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmd_trigger.setFixedHeight(36)
         self.cmd_trigger.setToolTip("Open quick command palette (Ctrl+K)")
         self.cmd_trigger.clicked.connect(self._open_command_palette)
-        header.addWidget(self.cmd_trigger)
+        header.addWidget(self.cmd_trigger, 1)
 
-        header.addStretch()
+        header.addStretch(1)
+
         self.study_status_btn = QPushButton()
         self.study_status_btn.setObjectName("studioUtilityButton")
+        self.study_status_btn.setFixedHeight(34)
         self.study_status_btn.setToolTip("Open your study timer")
         self.study_status_btn.clicked.connect(lambda: self._switch_tab(5))
         self.study_status_btn.hide()
         header.addWidget(self.study_status_btn)
+
+        self.recording_pill = role(QFrame(), 'recordingPill')
+        self.recording_pill.setFixedHeight(34)
+        rec_pill_row = QHBoxLayout(self.recording_pill)
+        rec_pill_row.setContentsMargins(10, 0, 5, 0)
+        rec_pill_row.setSpacing(7)
+        self.recording_dot_lbl = role(QLabel('●'), 'pillDanger')
+        self.recording_dot_lbl.setStyleSheet('background: transparent; padding: 0; font-size: 10px;')
+        rec_pill_row.addWidget(self.recording_dot_lbl)
         self.signal_widget = EliteAudioWaveform()
-        self.signal_widget.setFixedWidth(72)
-        header.addWidget(self.signal_widget)
+        self.signal_widget.setFixedWidth(54)
+        rec_pill_row.addWidget(self.signal_widget)
+        self.recording_clock = QLabel('00:00:00')
+        self.recording_clock.setFont(QFont('Consolas', 9, QFont.Bold))
+        rec_pill_row.addWidget(self.recording_clock)
+        self.recording_saving_lbl = label('Saving locally', 'muted')
+        rec_pill_row.addWidget(self.recording_saving_lbl)
         self.stop_recording_btn = QPushButton('Stop recording')
         self.stop_recording_btn.setObjectName('stopRecordingButton')
+        self.stop_recording_btn.setFixedHeight(26)
         self.stop_recording_btn.clicked.connect(self._toggle_recording)
-        header.addWidget(self.stop_recording_btn)
-        self.top_record_btn = role(QPushButton("● Record"), "primary")
-        self.top_record_btn.setFixedHeight(32)
+        rec_pill_row.addWidget(self.stop_recording_btn)
+        self.recording_pill.hide()
+        header.addWidget(self.recording_pill)
+
+        self._rec_clock_timer = QTimer(self)
+        self._rec_clock_timer.setInterval(1000)
+        self._rec_clock_timer.timeout.connect(self._tick_recording_clock)
+
+        self.top_record_btn = role(QPushButton("● Record lecture"), "primary")
+        self.top_record_btn.setFixedHeight(34)
         self.top_record_btn.setToolTip("Set up and start lecture recording")
         self.top_record_btn.clicked.connect(self._open_recording_setup)
         header.addWidget(self.top_record_btn)
         self.phone_btn = QPushButton("Phone")
         self.phone_btn.setObjectName("studioUtilityButton")
+        self.phone_btn.setFixedHeight(34)
         self.phone_btn.setToolTip("Receive audio or slides from phone via Wi-Fi QR")
         self.phone_btn.clicked.connect(self._open_phone_inbox)
         header.addWidget(self.phone_btn)
-        self.snap_btn = QPushButton("Split screen")
+        self.snap_btn = QPushButton("Split")
         self.snap_btn.setObjectName("studioUtilityButton")
+        self.snap_btn.setFixedHeight(34)
+        self.snap_btn.setToolTip("Snap Lecture Studio to the left half of your screen")
         self.snap_btn.clicked.connect(self._snap_to_left)
         header.addWidget(self.snap_btn)
         self.pin_btn = QPushButton("Pin")
         self.pin_btn.setObjectName("studioUtilityButton")
-        self.pin_btn.setFixedSize(44, 32)
+        self.pin_btn.setMinimumWidth(52)
+        self.pin_btn.setFixedHeight(34)
         self.pin_btn.setToolTip("Keep this window on top")
         self.pin_btn.clicked.connect(self._toggle_pin)
         self._update_pin_style()
         header.addWidget(self.pin_btn)
         layout.addWidget(self.header_panel)
+
+        # Auto-hiding status banner (keeps Topbar razor-clean 56px)
+        self.status_banner = role(QFrame(), 'statusToast')
+        banner_row = QHBoxLayout(self.status_banner)
+        banner_row.setContentsMargins(12, 6, 8, 6)
+        banner_row.setSpacing(8)
+        self.operation_status = AutoStatusLabel(self._sync_status_banner)
+        self.operation_status.setWordWrap(True)
+        self.operation_status.setMinimumWidth(0)
+        role(self.operation_status, "studioStatus")
+        banner_row.addWidget(self.operation_status, 1)
+        self.capture_status = AutoStatusLabel(self._sync_status_banner)
+        role(self.capture_status, "studioStatus")
+        self.capture_status.hide()
+        banner_row.addWidget(self.capture_status)
+        dismiss_status = role(QPushButton('✕'), 'quiet')
+        dismiss_status.setFixedSize(22, 22)
+        dismiss_status.setToolTip('Dismiss message')
+        dismiss_status.clicked.connect(self._dismiss_status_banner)
+        banner_row.addWidget(dismiss_status)
+        self.status_banner.hide()
 
         from annie.gui.studio_updates import UpdatePanel
         self.updates_panel = UpdatePanel(self)
@@ -698,19 +1124,38 @@ class MeetingWindow(QDialog):
         nav_bar.setSpacing(6)
         self.workspace_buttons = {}
         self._nav_meta = (
-            (HOME_PAGE, 'Home', '⌂'),
-            (0, 'Lectures', '🎙'),
-            (9, 'Plan', '◷'),
-            (5, 'Study', '⏱'),
-            (SETTINGS_PAGE, 'Settings', '⚙'),
+            (HOME_PAGE, 'Home && Today', 'home'),
+            (0, 'Lectures', 'mic'),
+            (9, 'Plan && Radar', 'calendar'),
+            (5, 'Study && GPA', 'study'),
+            (SETTINGS_PAGE, 'Settings && Tools', 'settings'),
         )
-        for index, title, glyph in self._nav_meta:
-            button = self._create_tab_btn(f'{glyph}  {title}')
+        for index, title, icon_name in self._nav_meta:
+            button = NavItemButton(title)
+            role(button, 'nav')
+            button.setFixedHeight(36)
+            button.setMinimumWidth(0)
+            button.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setCheckable(True)
+            button.setIconSize(QSize(17, 17))
             button.setToolTip(title)
             button.clicked.connect(lambda checked=False, i=index: self._switch_tab(self._last_lecture_page if i == 0 else i))
             self.workspace_buttons[index] = button
             if index != SETTINGS_PAGE:
                 nav_bar.addWidget(button)
+                if index == 0:
+                    self.review_shortcut_btn = NavItemButton('Review')
+                    role(self.review_shortcut_btn, 'nav')
+                    self.review_shortcut_btn.setFixedHeight(36)
+                    self.review_shortcut_btn.setMinimumWidth(0)
+                    self.review_shortcut_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+                    self.review_shortcut_btn.setCursor(Qt.PointingHandCursor)
+                    self.review_shortcut_btn.setCheckable(True)
+                    self.review_shortcut_btn.setIconSize(QSize(17, 17))
+                    self.review_shortcut_btn.setToolTip('Review AI findings with source quotes')
+                    self.review_shortcut_btn.clicked.connect(lambda _=False: self._switch_tab(10))
+                    nav_bar.addWidget(self.review_shortcut_btn)
         nav_bar.addStretch(1)
 
         self.sidebar_divider = role(QFrame(), 'sidebarDivider')
@@ -757,6 +1202,14 @@ class MeetingWindow(QDialog):
         p_box.addLayout(p_bottom)
         nav_bar.addWidget(self.prayer_mini_card)
 
+        self.prayer_collapsed_btn = role(QPushButton(''), 'pillAccent')
+        self.prayer_collapsed_btn.setFixedSize(40, 38)
+        self.prayer_collapsed_btn.setCursor(Qt.PointingHandCursor)
+        self.prayer_collapsed_btn.setToolTip('Prayer schedule · Намаз')
+        self.prayer_collapsed_btn.clicked.connect(lambda: __import__('annie.prayer_startup', fromlist=['launch']).launch())
+        self.prayer_collapsed_btn.hide()
+        nav_bar.addWidget(self.prayer_collapsed_btn, 0, Qt.AlignHCenter)
+
         nav_bar.addWidget(self.workspace_buttons[SETTINGS_PAGE])
 
         self._prayer_mini_timer = QTimer(self)
@@ -792,10 +1245,11 @@ class MeetingWindow(QDialog):
         self.transcript_tools.cancel_requested.connect(self._cancel_diarization)
         self.transcript_tools.export_requested.connect(self._show_export_menu)
         self.transcript_tools.bookmarks.clicked.connect(self._show_transcript_bookmarks)
-        transcript_layout.addWidget(self.transcript_tools)
+        self.transcript_tools.bookmark_jump.connect(lambda sec: (self._seek_transcript(sec), self.transcript_tools.play_at(sec)))
         self.transcript_navigation = TranscriptNavigator(self.transcript_area, transcript_page)
         self.transcript_tools.find.clicked.connect(self._open_transcript_search)
         self.transcript_tools.position_changed.connect(self.transcript_navigation.track_playback)
+        self.transcript_tools.position_changed.connect(self._highlight_split_playback)
         transcript_layout.addWidget(self.transcript_navigation)
         self.speaker_panel = SpeakerPanel()
         self.speaker_panel.filter_changed.connect(self._filter_transcript)
@@ -813,7 +1267,7 @@ class MeetingWindow(QDialog):
         transcript_layout.addWidget(self.transcript_save_status, alignment=Qt.AlignRight)
         self.stack.addWidget(transcript_page)
 
-        # Tab 2: Anki Flashcards
+        # Tab 2: Anki Flashcards + Interactive Flip Card Preview
         self.flashcards_area = QTextEdit()
         self.flashcards_area.setAcceptRichText(False)
         self.flashcards_area.setPlaceholderText(
@@ -821,15 +1275,66 @@ class MeetingWindow(QDialog):
         cards_page = QWidget()
         cards_layout = QVBoxLayout(cards_page)
         cards_layout.setContentsMargins(0, 0, 0, 0)
+        cards_layout.setSpacing(8)
         card_actions = QHBoxLayout()
         card_actions.addWidget(label('Flashcards', 'title'), 1)
         for title, callback in (('Add card…', self._add_flashcard), ('Export TSV…', self._export_flashcards),
-                                ('Review due…', self._review_flashcards)):
-            card_button = QPushButton(title)
+                                ('Study in Studio →', self._open_lecture_in_flashcards_studio)):
+            card_button = role(QPushButton(title), 'pillAccent' if title.startswith('Study') else '')
             card_button.clicked.connect(callback)
             card_actions.addWidget(card_button)
         cards_layout.addLayout(card_actions)
+
+        self.flashcard_preview_box = role(QFrame(), 'insetCard')
+        fp_col = QVBoxLayout(self.flashcard_preview_box)
+        fp_col.setContentsMargins(14, 12, 14, 12)
+        fp_col.setSpacing(10)
+        fp_top = QHBoxLayout()
+        self._fc_idx = 0
+        self._fc_flipped = False
+        self._fc_rows = []
+        self.flashcard_side_pill = role(QLabel('Question'), 'pillAccent')
+        fp_top.addWidget(self.flashcard_side_pill)
+        self.flashcard_counter = label('CARD 0 OF 0 · CLICK TO FLIP', 'muted')
+        fp_top.addWidget(self.flashcard_counter, 1)
+        fp_prev = role(QPushButton('‹ Prev'), 'quiet')
+        fp_prev.clicked.connect(lambda: self._step_flashcard(-1))
+        fp_next = role(QPushButton('Next ›'), 'quiet')
+        fp_next.clicked.connect(lambda: self._step_flashcard(1))
+        fp_top.addWidget(fp_prev)
+        fp_top.addWidget(fp_next)
+        fp_col.addLayout(fp_top)
+        self.flashcard_flip_btn = role(QPushButton('Click to flip'), 'flipCard')
+        self.flashcard_flip_btn.setMinimumHeight(148)
+        self.flashcard_flip_btn.setCursor(Qt.PointingHandCursor)
+        self.flashcard_flip_btn.clicked.connect(self._flip_flashcard_preview)
+        fp_col.addWidget(self.flashcard_flip_btn)
+        fp_grade = QHBoxLayout()
+        fp_grade.setSpacing(8)
+        fp_grade.addStretch(1)
+        for g_lbl, g_role, g_rating in (('Again', 'pillDanger', 1), ('Hard', 'pillWarn', 2), ('Good', 'primary', 3), ('Easy', 'pillAccent', 4)):
+            gb = role(QPushButton(g_lbl), g_role)
+            gb.setCursor(Qt.PointingHandCursor)
+            gb.clicked.connect(lambda _=False, r=g_rating: self._rate_inline_flashcard(r))
+            fp_grade.addWidget(gb)
+        fp_grade.addStretch(1)
+        fp_col.addLayout(fp_grade)
+        self.flashcard_preview_box.hide()
+        cards_layout.addWidget(self.flashcard_preview_box)
+
+        deck_bar = QHBoxLayout()
+        deck_bar.addWidget(label('Deck editor (Question ⇥ Answer)', 'muted'), 1)
+        self._fc_raw_toggle = role(QPushButton('Show raw TSV ▾'), 'quiet')
+        self._fc_raw_toggle.setCheckable(True)
+        self._fc_raw_toggle.setChecked(True)
+        self._fc_raw_toggle.toggled.connect(lambda c: (
+            self.flashcards_area.setVisible(c),
+            self._fc_raw_toggle.setText('Hide raw TSV ▴' if c else 'Show raw TSV ▾'),
+        ))
+        deck_bar.addWidget(self._fc_raw_toggle)
+        cards_layout.addLayout(deck_bar)
         cards_layout.addWidget(self.flashcards_area, 1)
+        self.flashcards_area.textChanged.connect(self._refresh_flashcard_preview)
         self.stack.addWidget(cards_page)
 
         # Tab 3: Study Chat
@@ -840,16 +1345,19 @@ class MeetingWindow(QDialog):
         self.timetable_view.select_class.connect(self._on_timetable_class_selected)
         self.stack.addScrollableWidget(self.timetable_view)
 
+        from annie.gui.gpa_tracker import GpaTrackerPage
+        self.gpa_page = GpaTrackerPage(self)
+
         from annie.gui.study_timer import StudyTimerPage
-        self.study_page = StudyTimerPage(self)
+        self.study_page = StudyTimerPage(self, gpa_store=self.gpa_page.store)
+        self.study_page.open_gpa_requested.connect(lambda: self._switch_tab(6))
+        self.gpa_page.changed.connect(self.study_page.refresh_gpa)
         self.stack.addScrollableWidget(self.study_page)
         self.timetable_view.set_study_store(self.study_page.store)
         self.study_page.sessions_changed.connect(self.timetable_view.reload_local_sessions)
         self.study_page.timer_changed.connect(self._update_study_status)
         self.study_page._tick()
 
-        from annie.gui.gpa_tracker import GpaTrackerPage
-        self.gpa_page = GpaTrackerPage(self)
         self.stack.addScrollableWidget(self.gpa_page)
 
         from annie.gui.habit_tracker import HabitTrackerPage
@@ -865,7 +1373,7 @@ class MeetingWindow(QDialog):
         self.today_page.navigate.connect(self._switch_tab)
         self.due_cards = QPushButton('Review flashcards')
         self.due_cards.clicked.connect(self._review_flashcards)
-        self.today_page.layout().insertWidget(2, self.due_cards)
+        self.today_page.set_due_cards_button(self.due_cards)
         self.today_page.study_requested.connect(self._start_daily_study)
         self.stack.addWidget(self.today_page)
         self.timetable_view.events_loaded.connect(self.today_page.set_events)
@@ -893,6 +1401,8 @@ class MeetingWindow(QDialog):
             phone_qr=self._open_phone_inbox,
             review=lambda: self._switch_tab(10),
             open_lecture=self._open_lecture_path,
+            flashcards=lambda: self._switch_tab(FLASHCARDS_PAGE),
+            insights=lambda: self._switch_tab(STUDENT_HUB_PAGE),
         )
         self.home_page.refresh_summary(DATA_DIR)
         self.stack.addScrollableWidget(self.home_page)
@@ -900,6 +1410,23 @@ class MeetingWindow(QDialog):
         self.stack.addScrollableWidget(self.lecture_tools)
         self.settings_page = self._build_settings_page()
         self.stack.addScrollableWidget(self.settings_page)
+
+        from annie.gui.flashcards_studio import FlashcardsStudioPage
+        from annie.gui.student_hub import StudentHubPage
+        self.flashcards_page = FlashcardsStudioPage(DATA_DIR, self)
+        self.flashcards_page.open_lecture_requested.connect(lambda p: self._open_lecture_path(Path(p)))
+        self.stack.addScrollableWidget(self.flashcards_page)
+
+        self.student_hub_page = StudentHubPage(DATA_DIR, self)
+        self.stack.addScrollableWidget(self.student_hub_page)
+
+        self.flashcards_page.cards_changed.connect(self._on_flashcards_or_hub_changed)
+        self.student_hub_page.cards_changed.connect(self._on_flashcards_or_hub_changed)
+        self.student_hub_page.cram_course_requested.connect(self._open_course_cram)
+        self.student_hub_page.focus_course_requested.connect(self._start_course_focus)
+        self.student_hub_page.drill_weak_cards_requested.connect(self._drill_weak_flashcards)
+        self.gpa_page.changed.connect(self.student_hub_page.reload)
+        self.study_page.sessions_changed.connect(self.student_hub_page.reload)
 
         self.workspace_body = QBoxLayout(QBoxLayout.LeftToRight)
         self.workspace_body.setContentsMargins(0, 0, 0, 0)
@@ -911,7 +1438,7 @@ class MeetingWindow(QDialog):
         content.setContentsMargins(20, 16, 20, 14)
         content.setSpacing(10)
         self.lecture_navigation, lecture_bar, self.lecture_buttons = self._section_navigation(
-            ((0, 'Notes'), (1, 'Transcript'), (2, 'Flashcards'), (10, 'Review actions'), (LECTURE_TOOLS_PAGE, 'Tools')))
+            ((0, 'Notes + Transcript'), (1, 'Full Transcript'), (2, 'Flashcards'), (10, 'Review actions'), (LECTURE_TOOLS_PAGE, 'Tools')))
         self.library_button = role(QPushButton('Library…'), 'quiet')
         self.library_button.setToolTip('Open saved lectures')
         self.library_button.clicked.connect(self._open_library)
@@ -928,18 +1455,38 @@ class MeetingWindow(QDialog):
         calendar_export.clicked.connect(self._export_calendar)
         plan_bar.addWidget(calendar_export)
         self.study_navigation, study_bar, self.study_buttons = self._section_navigation(
-            ((5, 'Timer'), (6, 'Courses and grades'), (7, 'Routines'), (11, 'Interactive labs')))
-        review_cards = role(QPushButton('Review flashcards…'), 'quiet')
-        review_cards.clicked.connect(self._review_flashcards)
-        study_bar.addWidget(review_cards)
+            ((5, 'Timer && GPA'), (FLASHCARDS_PAGE, 'Flashcards'),
+             (STUDENT_HUB_PAGE, 'Exams && Insights'), (6, 'Courses'),
+             (7, 'Routines'), (11, 'Labs')))
         self.sections = {0: (self.lecture_navigation, self.lecture_buttons),
                          9: (self.plan_navigation, self.plan_buttons),
                          5: (self.study_navigation, self.study_buttons)}
         content.addWidget(self.updates_panel)
+        self.lecture_context_bar = role(QFrame(), 'insetCard')
+        ctx_row = QHBoxLayout(self.lecture_context_bar)
+        ctx_row.setContentsMargins(12, 7, 12, 7)
+        ctx_row.setSpacing(8)
+        self.ctx_course_badge = role(QLabel('Lecture'), 'courseBadge')
+        ctx_row.addWidget(self.ctx_course_badge)
+        self.ctx_title_lbl = label('Untitled lecture', 'section')
+        self.ctx_title_lbl.setMinimumWidth(0)
+        self.ctx_title_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        ctx_row.addWidget(self.ctx_title_lbl, 1)
+        self.ctx_meta_lbl = label('Local-first · Auto-saved', 'muted')
+        ctx_row.addWidget(self.ctx_meta_lbl)
+        self.ctx_ink_btn = role(QPushButton('Slides && Ink'), 'quiet')
+        self.ctx_ink_btn.setToolTip('Annotate lecture slides synced to audio time')
+        self.ctx_ink_btn.clicked.connect(self._open_annotations)
+        ctx_row.addWidget(self.ctx_ink_btn)
+        self.lecture_context_bar.hide()
+        content.addWidget(self.lecture_context_bar)
+
         content.addWidget(self.lecture_navigation)
         content.addWidget(self.plan_navigation)
         content.addWidget(self.study_navigation)
+        content.addWidget(self.status_banner)
         content.addWidget(self.recording_panel)
+        content.addWidget(self.transcript_tools)
         content.addWidget(self.stack, 1)
         self.workspace_body.addWidget(self.content_container, 1)
         layout.addLayout(self.workspace_body, 1)
@@ -988,6 +1535,9 @@ class MeetingWindow(QDialog):
         role(self.operation_status, "studioStatus")
         role(self.fuse_btn, "primary")
         apply_theme(self)
+        self._refresh_chrome_icons()
+        self._refresh_nav_badges()
+        self._refresh_lecture_context_bar()
         self._shortcuts = []
         for index in range(9):
             self._shortcuts.append(QShortcut(f"Ctrl+{index + 1}", self,
@@ -1048,11 +1598,39 @@ class MeetingWindow(QDialog):
         ))
 
     def _build_settings_page(self):
+        from annie import config as cfg
         from annie.prayer_startup import launch as launch_prayer_widget
         from annie.utils.nu_links import open_moodle, open_registrar, open_my_nu
+        top_box = QWidget()
+        top_col = QVBoxLayout(top_box)
+        top_col.setContentsMargins(0, 0, 0, 0)
+        top_col.setSpacing(12)
         self.theme_picker = ThemePickerCard(current_theme_name())
         self.theme_picker.theme_selected.connect(self._apply_studio_theme)
-        return StudioCommands('Settings', 'Set up audio, choose a theme, connect services, or find saved files.', (
+        top_col.addWidget(self.theme_picker)
+        self.dock_settings_card = FloatingDockSettingsCard(cfg.DOCK_STYLE, cfg.DOCK_ICON_STYLE)
+        self.dock_settings_card.dock_style_changed.connect(self._set_dock_style)
+        self.dock_settings_card.icon_style_changed.connect(self._set_dock_icon_style)
+        self.dock_settings_card.preview_dock_requested.connect(self._preview_floating_dock)
+        top_col.addWidget(self.dock_settings_card)
+        self.notifications_card = NotificationsAndIntroCard(
+            prayer_enabled=cfg.PRAYER_REMINDERS_ENABLED,
+            lead_minutes=cfg.PRAYER_REMINDER_MINUTES,
+            splash_enabled=cfg.STARTUP_SPLASH_ENABLED,
+        )
+        self.notifications_card.settings_updated.connect(self._save_notification_preferences)
+        self.notifications_card.preview_splash.connect(self._preview_bismillah_splash)
+        self.notifications_card.preview_prayer.connect(self._preview_prayer_reminder)
+        self.notifications_card.preview_event.connect(self._preview_event_reminder)
+        top_col.addWidget(self.notifications_card)
+        self.settings_overview = SettingsOverviewGrid(
+            DATA_DIR, launch_prayer_widget, self._open_app_activity, self._open_personal_budget
+        )
+        top_col.addWidget(self.settings_overview)
+        top_box.theme_buttons = self.theme_picker.theme_buttons
+        top_box.dock_style_buttons = self.dock_settings_card.dock_style_buttons
+        top_box.dock_icon_buttons = self.dock_settings_card.dock_icon_buttons
+        return StudioCommands('Settings', 'Set up audio, choose a theme, configure reminders, or find saved files.', (
             ('Recording and accounts', (
                 ('Test audio and manage models…', self._open_audio_setup),
                 ('Accounts and setup…', self._open_studio_setup),
@@ -1075,7 +1653,57 @@ class MeetingWindow(QDialog):
                 ('Application activity…', self._open_app_activity),
                 ('Personal budget…', self._open_personal_budget),
             )),
-        ), top_widget=self.theme_picker)
+        ), top_widget=top_box)
+
+    def _save_notification_preferences(self, prayer_enabled, lead_minutes, splash_enabled):
+        from annie import config as cfg
+        cfg.PRAYER_REMINDERS_ENABLED = bool(prayer_enabled)
+        cfg.PRAYER_REMINDER_MINUTES = max(1, min(60, int(lead_minutes)))
+        cfg.STARTUP_SPLASH_ENABLED = bool(splash_enabled)
+        try:
+            cfg.save_settings()
+        except Exception:
+            pass
+        self.settings_changed.emit()
+
+    def _preview_bismillah_splash(self):
+        from annie.gui.startup_splash import BismillahSplash
+        if self._preview_splash is not None:
+            self._preview_splash.dismiss_now()
+        self._preview_splash = BismillahSplash()
+        self._preview_splash.play(duration_ms=2200)
+
+    def _preview_prayer_reminder(self):
+        from annie.prayer_reminders import PrayerReminder, PrayerReminderPopup
+        if self._preview_prayer_popup is None:
+            self._preview_prayer_popup = PrayerReminderPopup()
+            self._preview_prayer_popup.open_prayer_requested.connect(
+                lambda: __import__('annie.prayer_startup', fromlist=['launch']).launch()
+            )
+        when = datetime.datetime.now().astimezone() + datetime.timedelta(minutes=10)
+        sample = PrayerReminder(
+            key='preview:Asr',
+            prayer_name='Asr',
+            russian_name='Аср',
+            prayer_time=when,
+            minutes_left=10,
+            title=f'До Асра осталось 10 мин · {when:%H:%M}',
+            subtitle='Сделай омовение — скоро время Асра, не пропусти намаз',
+        )
+        self._preview_prayer_popup.present(sample)
+
+    def _preview_event_reminder(self):
+        from annie import config as cfg
+        from annie.meeting_prompt import MeetingPrompt
+        if self._preview_event_prompt is None:
+            self._preview_event_prompt = MeetingPrompt()
+            self._preview_event_prompt.dismissed.connect(self._preview_event_prompt.dismiss_animated)
+        self._preview_event_prompt.present(
+            'Starts in 10 minutes',
+            'CSCI 231 · Algorithms',
+            cfg.MEETING_PROMPT_AUDIO_SOURCE,
+            show_action=False,
+        )
 
     def _apply_studio_theme(self, theme_key):
         set_studio_theme(theme_key, persist=True)
@@ -1083,24 +1711,209 @@ class MeetingWindow(QDialog):
             self.theme_picker.set_active_theme(theme_key)
         apply_theme(self, theme_key)
         self._update_pin_style()
+        self._refresh_chrome_icons()
+        if self._mini_dock is not None:
+            self._mini_dock.apply_dock_theme()
+        if hasattr(self, 'dock_settings_card'):
+            self.dock_settings_card.refresh_icons()
+        if self._preview_prayer_popup is not None and self._preview_prayer_popup.isVisible():
+            self._preview_prayer_popup.apply_theme()
+        if self._preview_event_prompt is not None and self._preview_event_prompt.isVisible():
+            self._preview_event_prompt._apply_prompt_theme()
         if hasattr(self, 'shell_surface'):
             self.shell_surface.update()
         if hasattr(self, 'signal_widget'):
             self.signal_widget.update()
-        if hasattr(self, 'timetable_view') and hasattr(self.timetable_view, 'grid'):
-            self.timetable_view.grid.viewport().update()
+        if hasattr(self, 'study_page') and hasattr(self.study_page, 'focus_ring'):
+            self.study_page.focus_ring.update()
+        if hasattr(self, 'timetable_view'):
+            self.timetable_view.refresh_overlays()
+            if hasattr(self.timetable_view, 'grid'):
+                self.timetable_view.grid.viewport().update()
+        if hasattr(self, 'transcript_navigation'):
+            self.transcript_navigation._paint_selections()
         if hasattr(self, 'lab_page') and hasattr(self.lab_page, 'canvas'):
             self.lab_page.canvas.update()
         if hasattr(self, 'gpa_page'):
             self.gpa_page.reload()
         if hasattr(self, 'habits_page'):
             self.habits_page.reload()
+        if hasattr(self, 'flashcards_page'):
+            self.flashcards_page.reload()
+        if hasattr(self, 'student_hub_page'):
+            self.student_hub_page.reload()
         if self._transcript_segments:
             self._render_transcript(refresh_speakers=False)
 
+    def _refresh_chrome_icons(self):
+        pal = current_palette()
+        muted_col = pal['muted']
+        accent_col = pal['accent']
+        if hasattr(self, 'rail_toggle_btn'):
+            self.rail_toggle_btn.setText('')
+            self.rail_toggle_btn.setIcon(vector_icon('sidebar', muted_col, 17))
+        if hasattr(self, 'phone_btn'):
+            self.phone_btn.setIcon(vector_icon('phone', muted_col, 15))
+        if hasattr(self, 'pin_btn'):
+            self.pin_btn.setIcon(vector_icon('pin', accent_col if self._is_pinned else muted_col, 15))
+        if hasattr(self, 'ctx_ink_btn'):
+            self.ctx_ink_btn.setIcon(vector_icon('ink', muted_col, 14))
+        cur = self.stack.currentIndex() if hasattr(self, 'stack') else HOME_PAGE
+        for index, _title, icon_name in getattr(self, '_nav_meta', ()):
+            btn = self.workspace_buttons.get(index)
+            if btn is not None:
+                col = accent_col if btn.isChecked() else muted_col
+                btn.setIcon(vector_icon(icon_name, col, 17))
+        if hasattr(self, 'review_shortcut_btn'):
+            self.review_shortcut_btn.setIcon(vector_icon('review', accent_col if cur == 10 else muted_col, 17))
+        if hasattr(self, 'prayer_collapsed_btn'):
+            self.prayer_collapsed_btn.setIcon(vector_icon('crescent', pal['prayer'], 17))
+
+    def _refresh_nav_badges(self):
+        try:
+            from annie.lecture_archive import library_entries
+            lec_count = sum(1 for _ in library_entries(DATA_DIR))
+            btn = self.workspace_buttons.get(0)
+            if btn is not None and hasattr(btn, 'set_badge'):
+                btn.set_badge(str(lec_count) if lec_count else '')
+        except Exception:
+            pass
+        try:
+            from annie.lecture_actions import ActionStore
+            from annie.obligations import ObligationStore
+            pending = len(ObligationStore(DATA_DIR).list_proposals('pending')) + len(ActionStore(DATA_DIR).list_actions('pending'))
+            if hasattr(self, 'review_shortcut_btn'):
+                self.review_shortcut_btn.set_badge(str(pending) if pending else '')
+        except Exception:
+            pass
+
+    def _refresh_lecture_context_bar(self):
+        if not hasattr(self, 'lecture_context_bar'):
+            return
+        idx = self.stack.currentIndex() if hasattr(self, 'stack') else HOME_PAGE
+        tools_visible = hasattr(self, 'transcript_tools') and (idx == 1 or (idx == 0 and self.width() >= 760))
+        self.lecture_context_bar.setVisible((idx in LECTURE_PAGES) and (not tools_visible) and self.width() >= 760)
+        course = self.subject_input.text().strip() or 'Lecture'
+        title = self._lecture.get('title') or self._lecture.get('source_name') or 'Untitled lecture'
+        segs = len(self._transcript_segments)
+        revs = len(self._lecture.get('revisions') or ())
+        date_str = self._lecture.get('lecture_date') or 'Local-first'
+        meta = f'{date_str} · {segs} segment(s)' + (f' · Rev v{revs + 1}' if revs else '')
+        self.ctx_course_badge.setText(course[:24])
+        self.ctx_title_lbl.setText(title)
+        self.ctx_meta_lbl.setText(meta)
+
+    def _refresh_flashcard_preview(self):
+        if not hasattr(self, 'flashcard_preview_box'):
+            return
+        from annie.flashcard_review import parse_cards
+        self._fc_rows = parse_cards(self.flashcards_area.toPlainText())
+        if not self._fc_rows or self.height() < 560:
+            self.flashcard_preview_box.hide()
+            return
+        self._fc_idx = max(0, min(self._fc_idx, len(self._fc_rows) - 1))
+        self._render_flashcard_preview()
+        self.flashcard_preview_box.show()
+
+    def _render_flashcard_preview(self):
+        if not self._fc_rows:
+            return
+        from annie.flashcard_review import is_cloze_text, render_cloze_back, render_cloze_front
+        card = self._fc_rows[self._fc_idx]
+        if isinstance(card, (tuple, list)):
+            q_txt = card[0] if len(card) > 0 else ''
+            a_txt = card[1] if len(card) > 1 else ''
+        else:
+            q_txt = card.get('front') or card.get('question') or ''
+            a_txt = card.get('back') or card.get('answer') or ''
+        side = 'Answer' if self._fc_flipped else ('Cloze' if is_cloze_text(q_txt) else 'Question')
+        if hasattr(self, 'flashcard_side_pill'):
+            self.flashcard_side_pill.setText(side)
+            role(self.flashcard_side_pill, 'pillSuccess' if self._fc_flipped else 'pillAccent')
+            self.flashcard_side_pill.style().unpolish(self.flashcard_side_pill)
+            self.flashcard_side_pill.style().polish(self.flashcard_side_pill)
+        self.flashcard_counter.setText(f'Card {self._fc_idx + 1} of {len(self._fc_rows)} · Click card to flip')
+        if is_cloze_text(q_txt):
+            shown = render_cloze_back(q_txt) if self._fc_flipped else render_cloze_front(q_txt)
+        else:
+            shown = a_txt if self._fc_flipped else q_txt
+        self.flashcard_flip_btn.setText(shown.replace('&', '&&'))
+
+    def _rate_inline_flashcard(self, rating):
+        if not self._fc_rows:
+            return
+        import hashlib
+        from annie.flashcard_review import CardReviews
+        card = self._fc_rows[self._fc_idx]
+        q_txt = card[0] if isinstance(card, (tuple, list)) else (card.get('front') or '')
+        a_txt = card[1] if isinstance(card, (tuple, list)) else (card.get('back') or '')
+        doc_id = self._lecture.get('id', '')
+        identity = hashlib.sha256(f"{doc_id}\0{q_txt}\0{a_txt}".encode()).hexdigest()
+        try:
+            due = CardReviews(DATA_DIR).rate(identity, rating)
+            self.operation_status.setText(f'Card saved · next review {due.astimezone():%d %b, %H:%M}.')
+        except (ImportError, OSError, ValueError) as exc:
+            self.operation_status.setText(f'Could not save review: {exc}')
+            return
+        self._refresh_due_cards()
+        if hasattr(self, 'flashcards_page'):
+            self.flashcards_page.reload()
+        self._step_flashcard(1)
+
+    def _open_lecture_in_flashcards_studio(self):
+        if self._save_active_lecture():
+            doc_id = self._lecture.get('id')
+            self._switch_tab(FLASHCARDS_PAGE)
+            if hasattr(self, 'flashcards_page') and doc_id:
+                self.flashcards_page.reload(select_deck_id=f'lecture:{doc_id}')
+
+    def _flip_flashcard_preview(self):
+        if self._fc_rows:
+            self._fc_flipped = not self._fc_flipped
+            self._render_flashcard_preview()
+            pulse_flip(self.flashcard_flip_btn)
+
+    def _step_flashcard(self, step):
+        if self._fc_rows:
+            self._fc_idx = (self._fc_idx + step) % len(self._fc_rows)
+            self._fc_flipped = False
+            self._render_flashcard_preview()
+            pulse_flip(self.flashcard_flip_btn)
+
+    def _sync_status_banner(self):
+        if not hasattr(self, 'status_banner'):
+            return
+        op = self.operation_status.text().strip() if hasattr(self, 'operation_status') else ''
+        cap = self.capture_status.text().strip() if hasattr(self, 'capture_status') else ''
+        show = bool(op or cap)
+        was_visible = self.status_banner.isVisible()
+        self.status_banner.setVisible(show)
+        if show and not was_visible:
+            fade_in_widget(self.status_banner, duration=150, start_opacity=0.2)
+
+    def _dismiss_status_banner(self):
+        self.operation_status.setText('')
+        self.capture_status.setText('')
+        self.status_banner.hide()
+
+    def _tick_recording_clock(self):
+        if not self._recording or self._capture_clock is None:
+            return
+        elapsed = max(0, int(monotonic() - self._capture_clock))
+        hrs, rem = divmod(elapsed, 3600)
+        mins, sec = divmod(rem, 60)
+        self.recording_clock.setText(f'{hrs:02}:{mins:02}:{sec:02}')
+
     def _toggle_sidebar_rail(self):
+        prev_w = self.navigation.width()
         self._rail_collapsed = not self._rail_collapsed
         self._apply_responsive_layout()
+        if self.width() >= 900 and self.isVisible() and prev_w > 0:
+            target_w = 66 if self._rail_collapsed else 228
+            if prev_w != target_w:
+                self.navigation.setMinimumWidth(prev_w)
+                self.navigation.setMaximumWidth(prev_w)
+                animate_width(self.navigation, target_w, duration=210)
 
     def _refresh_prayer_mini_card(self):
         if not hasattr(self, 'prayer_mini_title'):
@@ -1125,6 +1938,8 @@ class MeetingWindow(QDialog):
                 city = settings.city.split(',', 1)[0].strip() or 'Almaty'
                 self.prayer_mini_sub.setText(f'{names_ru[name]} {when.strftime("%H:%M")}')
                 self.prayer_mini_city.setText(city)
+                if hasattr(self, 'prayer_collapsed_btn'):
+                    self.prayer_collapsed_btn.setToolTip(f'До {genitive[name]} {hrs:02}:{mins:02}:{sec:02} · {city}')
 
                 # Progress fraction between preceding prayer timestamp and next prayer timestamp
                 all_ts = sorted(
@@ -1164,20 +1979,42 @@ class MeetingWindow(QDialog):
     def _open_command_palette(self):
         from annie.prayer_startup import launch as launch_prayer_widget
         actions = [
-            ('Home & Today', 'Workspace', lambda: self._switch_tab(HOME_PAGE)),
-            ('Lectures · Notes & Transcript', 'Workspace', lambda: self._switch_tab(self._last_lecture_page)),
-            ('Review lecture actions', 'AI findings', lambda: self._switch_tab(10)),
-            ('Plan · Weekly schedule', 'Calendar', lambda: self._switch_tab(9)),
-            ('Study · Timer & GPA', 'Focus', lambda: self._switch_tab(5)),
-            ('Settings & Themes', 'Preferences', lambda: self._switch_tab(SETTINGS_PAGE)),
-            ('Start / Stop recording', 'Audio', self._toggle_recording),
+            ('Start / Stop lecture recording', 'Global header', self._toggle_recording),
+            ('Go to Home & Today', 'Workspace', lambda: self._switch_tab(HOME_PAGE)),
+            ('Open Lectures · Notes & Transcript', 'Workspace', lambda: self._switch_tab(self._last_lecture_page)),
+            ('Draw on Lecture Slides & Ink', 'Lectures', self._open_annotations),
+            ('Review pending AI lecture findings', 'AI Review', lambda: self._switch_tab(10)),
+            ('Open Weekly Schedule & Campus Radar', 'Plan', lambda: self._switch_tab(4)),
+            ('Open Focus Timer & GPA Simulator', 'Study', lambda: self._switch_tab(5)),
+            ('Open Flashcards Studio (Make & Solve)', 'Active Recall', lambda: self._switch_tab(FLASHCARDS_PAGE)),
+            ('Start Due Flashcards FSRS Review', 'Spaced Repetition', self._review_flashcards),
+            ('Open Exams, Heatmap & Mistake Notebook', 'Insights', lambda: self._switch_tab(STUDENT_HUB_PAGE)),
+            ('Log a Mistake to Notebook', 'Mistake Log', self._open_add_mistake),
+            ('Open Courses & GPA What-If', 'Grades', lambda: self._switch_tab(6)),
             ('Open lecture library', 'Ctrl+O', self._open_library),
-            ('Receive files from phone (QR)', 'Wi-Fi', self._open_phone_inbox),
-            ('Draw on lecture slides (Ink)', 'Annotations', self._open_annotations),
+            ('Receive files from phone (Wi-Fi QR)', 'Upload', self._open_phone_inbox),
             ('Open Prayer widget · Намаз', 'Desktop', launch_prayer_widget),
+            ('Settings & Appearance', 'Preferences', lambda: self._switch_tab(SETTINGS_PAGE)),
+            ('Preview Floating Mini Dock', 'Dock', self._preview_floating_dock),
         ]
+        try:
+            from itertools import islice
+            from annie.lecture_archive import library_entries
+            for path, doc in islice(library_entries(DATA_DIR), 6):
+                title = doc.get('title') or doc.get('source_name') or path.stem
+                hint = doc.get('course') or doc.get('lecture_date') or 'Lecture'
+                actions.append((f'Lecture: {title}', hint, lambda p=path: self._open_lecture_path(p)))
+        except Exception:
+            pass
+        try:
+            from annie.deadlines import DeadlineStore
+            for d in DeadlineStore(DATA_DIR).load()[:5]:
+                if d.get('status', 'open') == 'open':
+                    actions.append((f"Deadline: {d.get('title', 'Task')}", d.get('course') or 'Deadline', lambda: self._switch_tab(9)))
+        except Exception:
+            pass
         for key, title, _swatch in STUDIO_THEME_LABELS:
-            actions.append((f'Theme: {title}', 'Appearance', lambda k=key: self._apply_studio_theme(k)))
+            actions.append((f'Switch Theme: {title}', 'Appearance', lambda k=key: self._apply_studio_theme(k)))
         dialog = CommandPaletteDialog(actions, self)
         dialog.exec_()
         dialog.deleteLater()
@@ -1342,9 +2179,18 @@ class MeetingWindow(QDialog):
                 button.setChecked(tab == section_page)
         for page, button in self.workspace_buttons.items():
             button.setChecked(page == workspace)
+        if hasattr(self, 'review_shortcut_btn'):
+            self.review_shortcut_btn.setChecked(index == 10)
+        self._refresh_chrome_icons()
+        self._refresh_nav_badges()
+        self._refresh_lecture_context_bar()
         self.bottom_panel.setVisible(index in (0, 2, 3))
+        if hasattr(self, 'transcript_tools'):
+            self.transcript_tools.setVisible(index == 1 or (index == 0 and self.width() >= 760))
         self._refresh_audio_controls()
         self._refresh_material_actions()
+        if index == 5 and hasattr(self, 'study_page'):
+            self.study_page.refresh_gpa()
         if index == 12:
             self.radar_page.reload()
         if index == 7:
@@ -1376,6 +2222,10 @@ class MeetingWindow(QDialog):
         self.export_btn.setVisible(index == 0)
         if index == HOME_PAGE and hasattr(self, 'home_page'):
             self.home_page.refresh_summary(DATA_DIR)
+        if index == FLASHCARDS_PAGE and hasattr(self, 'flashcards_page'):
+            self.flashcards_page.reload()
+        if index == STUDENT_HUB_PAGE and hasattr(self, 'student_hub_page'):
+            self.student_hub_page.reload()
         if index == 4:
             self.timetable_view._refresh()
 
@@ -1528,6 +2378,8 @@ class MeetingWindow(QDialog):
             return True
         saved = self._persist_lecture(self._lecture)
         self._set_lecture_save_status('Saved locally' if saved else 'Changes not saved')
+        self._refresh_lecture_context_bar()
+        self._refresh_nav_badges()
         return saved
 
     def _activate_lecture(self, document):
@@ -1557,6 +2409,9 @@ class MeetingWindow(QDialog):
         self.transcript_tools.display(document)
         self.transcript_navigation.track_playback(self.transcript_tools.current_time())
         self._refresh_speaker_controls()
+        self._refresh_flashcard_preview()
+        self._refresh_lecture_context_bar()
+        self._refresh_nav_badges()
         return True
 
     def _open_library(self):
@@ -1705,32 +2560,221 @@ class MeetingWindow(QDialog):
         self.notes_splitter = QSplitter(Qt.Horizontal)
         self.notes_splitter.setChildrenCollapsible(False)
         self.notes_splitter.setHandleWidth(9)
-        for index, title in enumerate(('Your highlights', 'Study notes')):
-            panel = role(QFrame(), 'notesInput' if index == 0 else 'notesOutput')
-            column = QVBoxLayout(panel)
-            column.setContentsMargins(14, 12, 14, 12)
-            heading = QHBoxLayout()
-            heading.addWidget(label(title, 'section'), 1)
-            column.addLayout(heading)
-            editor = role(QTextEdit(), "paper")
-            editor.setMinimumSize(100, 60)
-            column.addWidget(editor, 1)
-            if index == 0:
-                self.user_scratchpad = editor
-                editor.setAccessibleName("Your lecture highlights")
-                editor.setPlaceholderText('Add key ideas, questions, or reminders…')
-            else:
-                self.notes_area = editor
-                editor.setAcceptRichText(False)
-                editor.setAccessibleName("Generated study notes")
-                editor.setPlaceholderText('Create study notes from your transcript or highlights, or write your own.')
-                self.fuse_btn = QPushButton("Create study notes")
-                self.fuse_btn.clicked.connect(self._fuse_notes)
-                self.fuse_btn.setToolTip("Combine your highlights with the lecture transcript")
-                heading.addWidget(self.fuse_btn)
-            self.notes_splitter.addWidget(panel)
-        self.notes_splitter.setSizes([380, 620])
+
+        # Left column: Study Notes card + collapsible Your highlights inset card
+        notes_panel = role(QFrame(), 'notesOutput')
+        left_col = QVBoxLayout(notes_panel)
+        left_col.setContentsMargins(15, 13, 15, 13)
+        left_col.setSpacing(8)
+
+        heading = QHBoxLayout()
+        heading.setSpacing(6)
+        heading.addWidget(label('Study Notes', 'section'), 1)
+        extract_btn = role(QPushButton("Extract actions"), "quiet")
+        extract_btn.setToolTip("Review extracted deadlines and study actions from this lecture")
+        extract_btn.clicked.connect(lambda: self._switch_tab(10))
+        heading.addWidget(extract_btn)
+        self.notes_make_cards_btn = role(QPushButton("Make cards"), "quiet")
+        self.notes_make_cards_btn.clicked.connect(self._generate_anki)
+        heading.addWidget(self.notes_make_cards_btn)
+        self.notes_to_card_btn = role(QPushButton("→ Card"), "quiet")
+        self.notes_to_card_btn.setToolTip("Turn highlighted note text into a flashcard")
+        self.notes_to_card_btn.clicked.connect(self._create_card_from_note_selection)
+        heading.addWidget(self.notes_to_card_btn)
+        self.fuse_btn = QPushButton("Create study notes")
+        self.fuse_btn.clicked.connect(self._fuse_notes)
+        self.fuse_btn.setToolTip("Combine your highlights with the lecture transcript")
+        heading.addWidget(self.fuse_btn)
+        left_col.addLayout(heading)
+
+        self.highlights_box = role(QFrame(), 'insetCard')
+        hb_col = QVBoxLayout(self.highlights_box)
+        hb_col.setContentsMargins(10, 7, 10, 7)
+        hb_col.setSpacing(4)
+        hb_head = QHBoxLayout()
+        hb_head.addWidget(label('YOUR HIGHLIGHTS & SCRATCHPAD', 'eyebrow'), 1)
+        self._hl_toggle = role(QPushButton('Hide ▴'), 'quiet')
+        self._hl_toggle.setCheckable(True)
+        self._hl_toggle.setChecked(True)
+        self._hl_toggle.setFixedHeight(22)
+        hb_head.addWidget(self._hl_toggle)
+        hb_col.addLayout(hb_head)
+
+        self.user_scratchpad = role(QTextEdit(), "paper")
+        self.user_scratchpad.setAccessibleName("Your lecture highlights")
+        self.user_scratchpad.setPlaceholderText('Add key ideas, questions, or reminders…')
+        self.user_scratchpad.setMinimumHeight(40)
+        self.user_scratchpad.setMaximumHeight(92)
+        hb_col.addWidget(self.user_scratchpad)
+        self._hl_toggle.toggled.connect(lambda checked: (
+            self.user_scratchpad.setVisible(checked),
+            self._hl_toggle.setText('Hide ▴' if checked else 'Show ▾'),
+        ))
+        left_col.addWidget(self.highlights_box)
+
+        self.notes_area = role(QTextEdit(), "paper")
+        self.notes_area.setAcceptRichText(False)
+        self.notes_area.setAccessibleName("Generated study notes")
+        self.notes_area.setPlaceholderText('Create study notes from your transcript or highlights, or write your own.')
+        self.notes_area.setMinimumSize(100, 80)
+        left_col.addWidget(self.notes_area, 1)
+        self.notes_splitter.addWidget(notes_panel)
+
+        # Right column: Live Calm Glass Transcript cards (1-to-1 HTML layout)
+        tr_panel = role(QFrame(), 'panel')
+        tr_col = QVBoxLayout(tr_panel)
+        tr_col.setContentsMargins(14, 13, 14, 13)
+        tr_col.setSpacing(8)
+
+        tr_top = QHBoxLayout()
+        tr_top.setSpacing(6)
+        self._split_speaker_box = QHBoxLayout()
+        self._split_speaker_box.setContentsMargins(0, 0, 0, 0)
+        self._split_speaker_box.setSpacing(5)
+        self._split_speaker_filter = 'all'
+        tr_top.addLayout(self._split_speaker_box)
+        tr_top.addStretch(1)
+        self.split_search_input = QLineEdit()
+        self.split_search_input.setPlaceholderText('Search transcript…')
+        self.split_search_input.setFixedHeight(28)
+        self.split_search_input.setMinimumWidth(135)
+        self.split_search_input.setMaximumWidth(185)
+        self.split_search_input.textChanged.connect(lambda _t: self._sync_split_transcript())
+        tr_top.addWidget(self.split_search_input)
+        full_tr = role(QPushButton('Full ↗'), 'quiet')
+        full_tr.setFixedHeight(28)
+        full_tr.setToolTip('Open full-screen transcript editor (F2 edit, Ctrl+F)')
+        full_tr.clicked.connect(lambda: self._switch_tab(1))
+        tr_top.addWidget(full_tr)
+        tr_col.addLayout(tr_top)
+
+        self.split_transcript_list = QListWidget()
+        self.split_transcript_list.setFrameShape(QFrame.NoFrame)
+        self.split_transcript_list.setWordWrap(True)
+        self.split_transcript_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.split_transcript_list.setItemDelegate(TranscriptCardDelegate(self.split_transcript_list))
+        self.split_transcript_list.itemClicked.connect(self._on_split_card_clicked)
+        self.split_transcript_list.itemDoubleClicked.connect(self._on_split_card_double_clicked)
+        tr_col.addWidget(self.split_transcript_list, 1)
+
+        self.split_transcript_empty = label('Record a lecture or open one from Library to inspect timestamped transcript cards side-by-side.', 'muted')
+        self.split_transcript_empty.setWordWrap(True)
+        tr_col.addWidget(self.split_transcript_empty)
+
+        self.notes_splitter.addWidget(tr_panel)
+        self.notes_splitter.setSizes([500, 500])
         return self.notes_splitter
+
+    def _set_split_speaker(self, speaker_key):
+        self._split_speaker_filter = speaker_key
+        if hasattr(self, 'speaker_panel'):
+            idx = self.speaker_panel.filters.findData(speaker_key)
+            if idx >= 0:
+                self.speaker_panel.filters.setCurrentIndex(idx)
+                return
+        self._sync_split_transcript()
+
+    def _sync_split_speakers(self):
+        if not hasattr(self, '_split_speaker_box'):
+            return
+        while self._split_speaker_box.count():
+            item = self._split_speaker_box.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        displays = self._lecture.get('speaker_names', {})
+        speakers = []
+        for seg in self._transcript_segments:
+            sp = seg.get('speaker', '')
+            if sp and sp not in speakers:
+                speakers.append(sp)
+        items = [('All speakers', 'all')]
+        for sp in speakers[:2]:
+            items.append((str(displays.get(sp, sp))[:16], f'speaker:{sp}'))
+        cur = self.speaker_panel.filters.currentData() or 'all'
+        for txt, val in items:
+            b = role(QPushButton(txt.replace('&', '&&')), 'chip')
+            b.setCheckable(True)
+            b.setChecked(val == cur)
+            b.setFixedHeight(26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, v=val: self._set_split_speaker(v))
+            self._split_speaker_box.addWidget(b)
+
+    def _sync_split_transcript(self, play_sec=None):
+        if not hasattr(self, 'split_transcript_list'):
+            return
+        self._sync_split_speakers()
+        self.split_transcript_list.clear()
+        displays = self._lecture.get('speaker_names', {})
+        bookmarks = {round(float(m.get('start', -1)), 1): m.get('title', 'Bookmark')
+                     for m in (self._lecture.get('bookmarks') or ())}
+        q = self.split_search_input.text().strip().casefold() if hasattr(self, 'split_search_input') else ''
+        kind, selected = self.speaker_panel.selection()
+
+        shown = 0
+        for seg in self._transcript_segments[:250]:
+            identity = seg.get('speaker', '')
+            speaker = displays.get(identity, identity)
+            text = (seg.get('edited_text') or seg.get('text') or '').strip()
+            if (kind == 'speaker' and identity != selected or kind == 'uncertain' and identity
+                    or kind == 'overlap' and seg.get('id') not in self._overlap_rows):
+                continue
+            if q and q not in text.casefold() and q not in speaker.casefold():
+                continue
+            start = float(seg.get('start', 0))
+            end = float(seg.get('end', start + 1))
+            active = (play_sec is not None and start <= play_sec < end)
+            bm = bookmarks.get(round(start, 1), '')
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, {
+                'time': playback_time(start),
+                'sec': start,
+                'speaker': speaker,
+                'bookmark': bm,
+                'text': text,
+                'segment': seg,
+                'active': active,
+            })
+            self.split_transcript_list.addItem(item)
+            shown += 1
+
+        self.split_transcript_list.setVisible(bool(shown))
+        self.split_transcript_empty.setVisible(not bool(shown))
+
+    def _highlight_split_playback(self, seconds):
+        if not hasattr(self, 'split_transcript_list') or not self.split_transcript_list.isVisible():
+            return
+        for i in range(self.split_transcript_list.count()):
+            it = self.split_transcript_list.item(i)
+            data = dict(it.data(Qt.UserRole) or {})
+            seg = data.get('segment') or {}
+            act = bool(seconds is not None and seg.get('start', 0) <= seconds < seg.get('end', 0))
+            if data.get('active') != act:
+                data['active'] = act
+                it.setData(Qt.UserRole, data)
+        self.split_transcript_list.viewport().update()
+
+    def _on_split_card_clicked(self, item):
+        data = item.data(Qt.UserRole) or {}
+        sec = data.get('sec')
+        if sec is not None:
+            exact = next((r for r in self._transcript_ranges if r[2]['start'] == sec), None)
+            if exact:
+                cursor = self.transcript_area.textCursor()
+                cursor.setPosition(exact[0])
+                cursor.setPosition(exact[1], QTextCursor.KeepAnchor)
+                self.transcript_area.setTextCursor(cursor)
+            if self.transcript_tools.play.isEnabled():
+                self.transcript_tools.play_at(sec)
+
+    def _on_split_card_double_clicked(self, item):
+        data = item.data(Qt.UserRole) or {}
+        seg = data.get('segment')
+        if seg and not self._transcribing():
+            self._edit_passage(seg)
 
     def _apply_responsive_layout(self):
         if not hasattr(self, "notes_splitter"):
@@ -1740,29 +2784,65 @@ class MeetingWindow(QDialog):
         show_extras = self.width() >= 760
         collapsed_rail = (not compact) and self._rail_collapsed
 
+        self.header_panel.setFixedHeight(50 if compact else 56)
         self.cmd_trigger.setVisible(wide_cmd)
         self.local_badge.setVisible(show_extras)
         self.phone_btn.setVisible(show_extras)
+        self.phone_btn.setText('Phone' if self.width() >= 1060 else '')
         self.top_record_btn.setVisible((not compact) and (not self._recording_session))
         self.rail_toggle_btn.setVisible(not compact)
+        if hasattr(self, 'lecture_buttons'):
+            for key, full_t, short_t in (
+                (0, 'Notes + Transcript', 'Notes'),
+                (1, 'Full Transcript', 'Transcript'),
+                (10, 'Review actions', 'Review'),
+            ):
+                if key in self.lecture_buttons:
+                    self.lecture_buttons[key].setText(short_t if compact else full_t)
+        if hasattr(self, 'study_buttons'):
+            for key, full_t, short_t in (
+                (5, 'Timer && GPA', 'Timer'),
+                (STUDENT_HUB_PAGE, 'Exams && Insights', 'Insights'),
+            ):
+                if key in self.study_buttons:
+                    self.study_buttons[key].setText(short_t if compact else full_t)
         show_prayer = (not compact) and (not collapsed_rail)
         self.prayer_mini_card.setVisible(show_prayer)
-        self.sidebar_divider.setVisible(show_prayer)
+        self.sidebar_divider.setVisible(not compact)
+        if hasattr(self, 'prayer_collapsed_btn'):
+            self.prayer_collapsed_btn.setVisible((not compact) and collapsed_rail)
+        if hasattr(self, 'recording_saving_lbl'):
+            self.recording_saving_lbl.setVisible(self.width() >= 1080)
+        if hasattr(self, 'review_shortcut_btn'):
+            self.review_shortcut_btn.setVisible(not compact)
+            self.review_shortcut_btn.setText('' if collapsed_rail else 'Review')
+        if hasattr(self, 'lecture_context_bar'):
+            idx = self.stack.currentIndex()
+            tools_visible = hasattr(self, 'transcript_tools') and (idx == 1 or (idx == 0 and self.width() >= 760))
+            self.lecture_context_bar.setVisible((idx in LECTURE_PAGES) and (not tools_visible) and (self.width() >= 760))
+        if hasattr(self, 'transcript_tools'):
+            idx = self.stack.currentIndex()
+            self.transcript_tools.setVisible(idx == 1 or (idx == 0 and self.width() >= 760))
+        if hasattr(self, 'flashcard_preview_box'):
+            self._refresh_flashcard_preview()
 
-        for index, title, glyph in self._nav_meta:
+        for index, title, _icon_name in self._nav_meta:
             btn = self.workspace_buttons[index]
             if compact:
-                btn.setText(title)
+                btn.setText(title.split(' && ')[0])
+                btn.setIconSize(QSize(0, 0))
             elif collapsed_rail:
-                btn.setText(glyph)
+                btn.setText('')
+                btn.setIconSize(QSize(18, 18))
             else:
-                btn.setText(f'{glyph}  {title}')
+                btn.setText(title)
+                btn.setIconSize(QSize(17, 17))
 
         self.content_layout.setContentsMargins(*((12, 10, 12, 10) if compact else (20, 16, 20, 14)))
         self.content_layout.setSpacing(8 if compact else 10)
         self.recording_panel.setMinimumHeight(68 if compact else 76)
         self.nav_layout.setContentsMargins(8, 6 if compact else 12, 8, 6 if compact else 10)
-        self.signal_widget.setFixedWidth(44 if compact else 72)
+        self.signal_widget.setFixedWidth(40 if compact else 54)
         self.gpa_page.set_compact(self.width() < 760)
         self.audio_source_picker.setToolTip(self.audio_source_picker.currentText())
         self.workspace_body.setDirection(QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight)
@@ -1771,14 +2851,14 @@ class MeetingWindow(QDialog):
             self.navigation.setProperty('compact', compact)
             self.navigation.style().unpolish(self.navigation)
             self.navigation.style().polish(self.navigation)
-        rail_w = 58 if collapsed_rail else 224
+        rail_w = 66 if collapsed_rail else 228
         self.navigation.setMinimumWidth(0 if compact else rail_w)
         self.navigation.setMaximumWidth(16777215 if compact else rail_w)
         self.navigation.setMaximumHeight(54 if compact else 16777215)
         orientation = Qt.Vertical if self.width() < 800 and self.height() >= 700 else Qt.Horizontal
         if self.notes_splitter.orientation() != orientation:
             self.notes_splitter.setOrientation(orientation)
-            self.notes_splitter.setSizes([400, 600])
+            self.notes_splitter.setSizes([500, 500])
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1818,30 +2898,73 @@ class MeetingWindow(QDialog):
             self._restore_maximized = bool(event.oldState() & Qt.WindowMaximized)
             QTimer.singleShot(0, self._show_mini_dock)
 
-    def _show_mini_dock(self):
-        # A queued minimize may have been cancelled by an immediate restore.
-        if not self.isMinimized():
-            return
+    def _ensure_mini_dock(self):
         if self._mini_dock is None:
             from annie.gui.studio_dock import StudioDock
             self._mini_dock = StudioDock()
             self._mini_dock.restore_requested.connect(self._restore_from_dock)
             self.meeting_state_changed.connect(self._mini_dock.set_recording)
             self.signal_widget.level_changed.connect(self._mini_dock.meter.update_level)
+            if hasattr(self, 'study_page'):
+                self.study_page.focus_state_changed.connect(self._mini_dock.set_focus_state)
+                self._mini_dock.focus_toggle_requested.connect(self.study_page.toggle_pause_resume)
+                self._mini_dock.ambient_toggle_requested.connect(self.study_page.toggle_ambient)
+                self._mini_dock.set_focus_state(self.study_page.current_focus_state())
+        return self._mini_dock
+
+    def _set_dock_style(self, style_key):
+        from annie import config as cfg
+        cfg.DOCK_STYLE = style_key
+        try:
+            cfg.save_settings()
+        except Exception:
+            pass
+        if hasattr(self, 'dock_settings_card'):
+            self.dock_settings_card.set_active_dock_style(style_key)
+        if self._mini_dock is not None:
+            self._mini_dock.set_dock_style(style_key)
+
+    def _set_dock_icon_style(self, icon_key):
+        from annie import config as cfg
+        cfg.DOCK_ICON_STYLE = icon_key
+        try:
+            cfg.save_settings()
+        except Exception:
+            pass
+        if hasattr(self, 'dock_settings_card'):
+            self.dock_settings_card.set_active_icon_style(icon_key)
+        if self._mini_dock is not None:
+            self._mini_dock.set_icon_style(icon_key)
+
+    def _preview_floating_dock(self):
+        dock = self._ensure_mini_dock()
+        dock.set_recording(self._recording)
+        if hasattr(self, 'study_page'):
+            dock.set_focus_state(self.study_page.current_focus_state())
+        dock.present(self.screen())
+
+    def _show_mini_dock(self):
+        # A queued minimize may have been cancelled by an immediate restore.
+        if not self.isMinimized():
+            return
+        dock = self._ensure_mini_dock()
         screen = self.screen()
         self.hide()
         if sys.platform == 'darwin':
             from annie.macos_support import set_accessory_mode
             set_accessory_mode()
-        self._mini_dock.set_recording(self._recording)
-        self._mini_dock.present(screen)
+        dock.set_recording(self._recording)
+        if hasattr(self, 'study_page'):
+            dock.set_focus_state(self.study_page.current_focus_state())
+        dock.present(screen)
 
     def _restore_from_dock(self):
         def restore():
-            if self._restore_maximized:
-                self.showMaximized()
-            else:
-                self.showNormal()
+            if not self.isVisible() or self.isMinimized():
+                if self._restore_maximized:
+                    self.showMaximized()
+                else:
+                    self.showNormal()
             self.raise_()
             self.activateWindow()
 
@@ -2181,6 +3304,7 @@ class MeetingWindow(QDialog):
         self.transcript_area.setTextCursor(cursor)
         self._last_transcript = '\n'.join(lines)
         self.transcript_navigation.set_passages(visible_passages)
+        self._sync_split_transcript()
         self._refresh_material_actions()
 
     def _filter_transcript(self):
@@ -2545,14 +3669,48 @@ class MeetingWindow(QDialog):
         self.due_cards.setText(f'Review flashcards · {count} due')
         self.due_cards.setVisible(bool(count))
 
+    def _on_flashcards_or_hub_changed(self):
+        self._refresh_due_cards()
+        if hasattr(self, 'flashcards_page'):
+            self.flashcards_page.reload()
+        if hasattr(self, 'student_hub_page'):
+            self.student_hub_page.reload()
+        if hasattr(self, 'home_page'):
+            self.home_page.refresh_summary(DATA_DIR)
+
+    def _open_course_cram(self, course):
+        self._switch_tab(FLASHCARDS_PAGE)
+        self.flashcards_page.start_course_cram(course)
+
+    def _drill_weak_flashcards(self):
+        self._switch_tab(FLASHCARDS_PAGE)
+        self.flashcards_page.start_study(deck_id=None, mode='weak', study_mode='flip')
+
+    def _open_add_mistake(self):
+        self._switch_tab(STUDENT_HUB_PAGE)
+        self.student_hub_page.open_add_mistake_dialog()
+
+    def _start_course_focus(self, course):
+        self._switch_tab(5)
+        try:
+            subject = self.study_page.store.add_subject(course)
+            self.study_page._load_subjects(subject['id'])
+        except ValueError:
+            pass
+
+    def _create_card_from_note_selection(self):
+        sel = self.notes_area.textCursor().selectedText().replace('\u2029', '\n').strip()
+        if not sel:
+            sel = self.user_scratchpad.textCursor().selectedText().replace('\u2029', '\n').strip()
+        self._switch_tab(FLASHCARDS_PAGE)
+        self.flashcards_page.open_new_card_dialog(front=sel)
+
     def _review_flashcards(self):
-        import sqlite3
-        from annie.gui.flashcard_review import FlashcardSession
         if self._save_active_lecture():
-            try:
-                FlashcardSession(DATA_DIR, self).exec_()
-            except (OSError, ValueError, sqlite3.Error):
-                self.operation_status.setText('Flashcard review could not open the local library.')
+            self._switch_tab(FLASHCARDS_PAGE)
+            self.flashcards_page.reload()
+            if sum(1 for _ in self.flashcards_page.store.due()) > 0:
+                self.flashcards_page.start_study(deck_id=None, mode='due', study_mode='flip')
             self._refresh_due_cards()
 
     def _add_flashcard(self):
@@ -2788,10 +3946,18 @@ class MeetingWindow(QDialog):
         preparing = bool(self._audio_setup and self._audio_setup.task)
         ready = not (transcribing or preparing)
         self.recording_panel.setVisible(self.stack.currentIndex() == 0 and not self._recording_session)
+        if hasattr(self, 'recording_pill'):
+            self.recording_pill.setVisible(self._recording_session)
         self.signal_widget.setVisible(self._recording)
         self.stop_recording_btn.setVisible(self._recording_session)
         self.stop_recording_btn.setEnabled(self._recording)
         self.stop_recording_btn.setText('Stop recording' if self._recording else 'Finishing…')
+        if self._recording and not self._rec_clock_timer.isActive():
+            self._rec_clock_timer.start()
+        elif not self._recording:
+            self._rec_clock_timer.stop()
+            if hasattr(self, 'recording_clock'):
+                self.recording_clock.setText('00:00:00')
         if hasattr(self, 'top_record_btn'):
             self.top_record_btn.setVisible((self.width() >= 900) and (not self._recording_session))
         self.audio_check.setEnabled(ready)
@@ -2811,7 +3977,10 @@ class MeetingWindow(QDialog):
         highlights = bool(self.user_scratchpad.toPlainText().strip())
         notes = bool(self.notes_area.toPlainText().strip())
         self.fuse_btn.setEnabled((transcript or highlights) and getattr(self, '_fusion_thread', None) not in self._jobs)
-        self.gen_anki_btn.setEnabled((transcript or notes) and getattr(self, '_anki_thread', None) not in self._jobs)
+        cards_ready = (transcript or notes) and getattr(self, '_anki_thread', None) not in self._jobs
+        self.gen_anki_btn.setEnabled(cards_ready)
+        if hasattr(self, 'notes_make_cards_btn'):
+            self.notes_make_cards_btn.setEnabled(cards_ready)
         self.export_btn.setEnabled(transcript or notes)
         self.transcript_tools.export.setEnabled(transcript or notes)
 
@@ -2894,9 +4063,17 @@ class MeetingWindow(QDialog):
         self.timetable_view.stop_background()
         self._prayer_mini_timer.stop()
         self._prayer_init_timer.stop()
+        if hasattr(self, '_rec_clock_timer'):
+            self._rec_clock_timer.stop()
         self._cancel_diarization()
         if self._mini_dock is not None:
             self._mini_dock.hide_immediately()
+        if self._preview_splash is not None:
+            self._preview_splash.hide()
+        if self._preview_prayer_popup is not None:
+            self._preview_prayer_popup.hide_immediately()
+        if self._preview_event_prompt is not None:
+            self._preview_event_prompt.hide_immediately()
         for job in list(self._jobs):
             if job.isRunning():
                 if hasattr(job, 'stop'):

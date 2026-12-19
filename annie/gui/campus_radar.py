@@ -8,8 +8,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 from PyQt5.QtCore import Qt, QUrl, pyqtSignal, QTimer
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QHeaderView,
-    QListWidget, QListWidgetItem, QPushButton, QSplitter, QTableWidget,
+from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget, QApplication, QLineEdit,
     QSystemTrayIcon, QStyle)
 
@@ -170,15 +170,21 @@ class RadarPage(QWidget):
         layout.setContentsMargins(0, 0, 6, 0)
         heading = QHBoxLayout()
         heading.addWidget(label('Campus Radar', 'title'), 1)
-        self.refresh_button = QPushButton('Refresh local view')
+        self.receiver_pill = role(QLabel('○ Receiver off'), 'pillMuted')
+        heading.addWidget(self.receiver_pill)
+        self.refresh_button = role(QPushButton('Refresh local view'), 'quiet')
         self.refresh_button.clicked.connect(self.reload)
         heading.addWidget(self.refresh_button)
         layout.addLayout(heading)
         self.intro = label('Watch, pause, or check each WeBWorK course in the browser extension. Review local changes and notification settings here.', 'muted')
         self.intro.setWordWrap(True)
         layout.addWidget(self.intro)
+        conn_card = role(QFrame(), 'panel')
+        conn_col = QVBoxLayout(conn_card)
+        conn_col.setContentsMargins(14, 10, 14, 10)
+        conn_col.setSpacing(6)
         connection = QHBoxLayout()
-        self.receiver_button = QPushButton('Enable browser receiver')
+        self.receiver_button = role(QPushButton('Enable browser receiver'), 'primary')
         self.receiver_button.clicked.connect(self.toggle_receiver)
         connection.addWidget(self.receiver_button)
         self.pairing = QLineEdit()
@@ -187,20 +193,22 @@ class RadarPage(QWidget):
         self.pairing.setPlaceholderText('Enable receiver to get a pairing code')
         self.pairing.setAccessibleName('Browser pairing code')
         connection.addWidget(self.pairing, 1)
-        self.copy_pairing = QPushButton('Copy pairing code')
+        self.copy_pairing = role(QPushButton('Copy pairing code'), 'chip')
         self.copy_pairing.setEnabled(False)
         self.copy_pairing.clicked.connect(lambda: QApplication.clipboard().setText(self.pairing.text()))
         connection.addWidget(self.copy_pairing)
-        layout.addLayout(connection)
+        conn_col.addLayout(connection)
         self.connection_status = label('Receiver off. Automatic capture needs the Campus Radar Chrome extension, an explicitly watched course, a signed-in course tab and this app running.', 'muted')
         self.connection_status.setWordWrap(True)
         self.connection_status.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.connection_status)
+        conn_col.addWidget(self.connection_status)
+        layout.addWidget(conn_card)
         self.coverage_label = label('', 'muted')
         self.coverage_label.setWordWrap(True)
         layout.addWidget(self.coverage_label)
         layout.addWidget(label('Source coverage and freshness', 'section'))
         self.sources_table = QTableWidget(0, 4)
+        self.sources_table.setShowGrid(False)
         self.sources_table.setHorizontalHeaderLabels(['Source', 'Scope', 'Last success', 'Last check result'])
         self.sources_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.sources_table.setSelectionMode(QTableWidget.SingleSelection)
@@ -227,7 +235,7 @@ class RadarPage(QWidget):
         self.events_list.setTextElideMode(Qt.ElideNone)
         self.events_list.currentItemChanged.connect(self._event_selected)
         split.addWidget(self.events_list)
-        self.details = QTextEdit()
+        self.details = role(QTextEdit(), 'quoteBox')
         self.details.setReadOnly(True)
         self.details.setPlaceholderText('Choose a source to inspect freshness, or a change to inspect old/new values and evidence.')
         split.addWidget(self.details)
@@ -286,6 +294,10 @@ class RadarPage(QWidget):
         self.pairing.setText(token)
         self.copy_pairing.setEnabled(True)
         self.receiver_button.setText('Disable browser receiver')
+        self.receiver_pill.setText('● Listening')
+        role(self.receiver_pill, 'pillSuccess')
+        self.receiver_pill.style().unpolish(self.receiver_pill)
+        self.receiver_pill.style().polish(self.receiver_pill)
         self.connection_status.setText('Receiver ready on this computer. Pair the Chrome extension and choose Watch this course. Windows alerts are requested while this app runs; Windows notification settings can suppress them. Closing Studio stops this receiver.')
         if self.tray is None:
             self.tray = QSystemTrayIcon(self.style().standardIcon(QStyle.SP_ComputerIcon), self)
@@ -313,6 +325,10 @@ class RadarPage(QWidget):
         self.pairing.clear()
         self.copy_pairing.setEnabled(False)
         self.receiver_button.setText('Enable browser receiver')
+        self.receiver_pill.setText('○ Receiver off')
+        role(self.receiver_pill, 'pillMuted')
+        self.receiver_pill.style().unpolish(self.receiver_pill)
+        self.receiver_pill.style().polish(self.receiver_pill)
         self.connection_status.setText('Receiver off. No automatic captures or Windows alerts will be delivered until enabled again.')
 
     def _received(self):

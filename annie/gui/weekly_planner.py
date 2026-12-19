@@ -7,18 +7,20 @@ from PyQt5.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBo
                             QFormLayout, QFrame, QHBoxLayout, QPushButton, QSpinBox,
                             QTimeEdit, QVBoxLayout, QWidget)
 
+from annie.gui.animations import animate_dialog_in
 from annie.gui.design import label, role
 from annie.gui.week_calendar import TZ, WeekGrid
 from annie.planner import (PlannerStore, blocks_as_events, generate_week,
                            validate_settings)
 
 
-def _metric(title):
-    card = role(QFrame(), 'panel')
+def _metric(title, card_role='panel', val_role='section'):
+    card = role(QFrame(), card_role)
     box = QVBoxLayout(card)
     box.setContentsMargins(14, 10, 14, 10)
+    box.setSpacing(2)
     box.addWidget(label(title, 'muted'))
-    value = label('—', 'section')
+    value = label('—', val_role)
     box.addWidget(value)
     return card, value
 
@@ -104,6 +106,10 @@ class PlannerSettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_in(self)
 
     def value(self):
         clock = lambda field: field.time().toString('HH:mm')
@@ -245,9 +251,10 @@ class WeeklyPlannerPage(QWidget):
             heading.addWidget(button)
         layout.addLayout(heading)
         stats = QHBoxLayout()
-        self.study_card, self.study_value = _metric('Planned study')
-        self.habit_card, self.habit_value = _metric('Habit blocks')
-        self.prayer_card, self.prayer_value = _metric('Protected prayer blocks')
+        stats.setSpacing(10)
+        self.study_card, self.study_value = _metric('Planned study', 'kpiAccentCard', 'kpiAccentVal')
+        self.habit_card, self.habit_value = _metric('Habit blocks', 'kpiSuccessCard', 'kpiSuccessVal')
+        self.prayer_card, self.prayer_value = _metric('Protected prayer blocks', 'timelinePrayer', 'prayerMiniTitle')
         for card in (self.study_card, self.habit_card, self.prayer_card):
             stats.addWidget(card, 1)
         layout.addLayout(stats)

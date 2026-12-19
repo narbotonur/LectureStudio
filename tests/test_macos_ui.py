@@ -29,7 +29,7 @@ class MacStudioTests(unittest.TestCase):
             window.setAttribute(Qt.WA_DontShowOnScreen)
             window.show()
             try:
-                self.assertEqual(window.stack.count(), 16)
+                self.assertEqual(window.stack.count(), 18)
                 for index in range(window.stack.count()):
                     window._switch_tab(index)
                     self.app.processEvents()

@@ -84,6 +84,10 @@ WINDOW_OPACITY = 0.97
 WINDOW_WIDTH   = 920
 WINDOW_HEIGHT  = 580
 STUDIO_THEME   = 'midnight'
+DOCK_STYLE     = 'velvet'     # 'velvet' | 'capsule' | 'compact'
+DOCK_ICON_STYLE = 'duotone'   # 'duotone' | 'frosted' | 'mono'
+FOCUS_AMBIENT_SOUND = 'off'   # 'off' | 'brown' | 'rain' | 'pink'
+FOCUS_AMBIENT_VOLUME = 35     # 0..100
 
 # --- Audio Devices & Sensitivity ---
 AUDIO_INPUT_DEVICE      = None  # None = default mic, or integer index from sounddevice
@@ -91,6 +95,9 @@ AUDIO_INPUT_DEVICE_NAME = "Default System Microphone"
 AUDIO_AGC_ENABLED       = True  # Dynamic AGC sensitivity boost (Notion AI style)
 MEETING_PROMPTS_ENABLED = True
 MEETING_PROMPT_AUDIO_SOURCE = "default" if sys.platform == 'darwin' else "dual"
+PRAYER_REMINDERS_ENABLED = True
+PRAYER_REMINDER_MINUTES = 10
+STARTUP_SPLASH_ENABLED = True
 WHISPER_MODEL = 'small' if PRIVATE_PROFILE else 'large-v3-turbo'
 
 # --- Annie Personality ---
@@ -135,9 +142,11 @@ def load_settings():
     global LIBCAL_EMAIL, LIBCAL_ID_CARD, LIBCAL_DEPARTMENT, LIBCAL_PURPOSE
     global AUDIO_INPUT_DEVICE, AUDIO_INPUT_DEVICE_NAME, AUDIO_AGC_ENABLED
     global MEETING_PROMPTS_ENABLED, MEETING_PROMPT_AUDIO_SOURCE
+    global PRAYER_REMINDERS_ENABLED, PRAYER_REMINDER_MINUTES, STARTUP_SPLASH_ENABLED
     global WHISPER_MODEL
     global META_MODEL, TRANSCRIPTION_BACKEND, TRANSCRIPTION_LANGUAGE, AUTO_GENERATE_NOTES
-    global STUDIO_THEME
+    global STUDIO_THEME, DOCK_STYLE, DOCK_ICON_STYLE
+    global FOCUS_AMBIENT_SOUND, FOCUS_AMBIENT_VOLUME
 
     if not os.path.exists(SETTINGS_FILE):
         _load_protected_settings()
@@ -189,6 +198,15 @@ def load_settings():
             MEETING_PROMPTS_ENABLED = bool(data["meeting_prompts_enabled"])
         if data.get("meeting_prompt_audio_source") in ("default", "system", "dual", "phone"):
             MEETING_PROMPT_AUDIO_SOURCE = data["meeting_prompt_audio_source"]
+        if "prayer_reminders_enabled" in data:
+            PRAYER_REMINDERS_ENABLED = bool(data["prayer_reminders_enabled"])
+        if data.get("prayer_reminder_minutes") is not None:
+            try:
+                PRAYER_REMINDER_MINUTES = max(1, min(60, int(data["prayer_reminder_minutes"])))
+            except (TypeError, ValueError):
+                pass
+        if "startup_splash_enabled" in data:
+            STARTUP_SPLASH_ENABLED = bool(data["startup_splash_enabled"])
         if data.get('whisper_model') in ('base', 'small', 'large-v3-turbo'):
             WHISPER_MODEL = data['whisper_model']
         META_MODEL = str(data.get('meta_model') or META_MODEL)
@@ -198,6 +216,17 @@ def load_settings():
         AUTO_GENERATE_NOTES = bool(data.get('auto_generate_notes', False))
         if data.get('studio_theme') in ('midnight', 'emerald', 'dusk', 'paper'):
             STUDIO_THEME = data['studio_theme']
+        if data.get('dock_style') in ('velvet', 'capsule', 'compact'):
+            DOCK_STYLE = data['dock_style']
+        if data.get('dock_icon_style') in ('duotone', 'frosted', 'mono'):
+            DOCK_ICON_STYLE = data['dock_icon_style']
+        if data.get('focus_ambient_sound') in ('off', 'brown', 'rain', 'pink'):
+            FOCUS_AMBIENT_SOUND = data['focus_ambient_sound']
+        if data.get('focus_ambient_volume') is not None:
+            try:
+                FOCUS_AMBIENT_VOLUME = max(0, min(100, int(data['focus_ambient_volume'])))
+            except (TypeError, ValueError):
+                pass
 
         print("  [CONFIG] Settings loaded from annie_settings.json")
     except Exception as e:
@@ -231,12 +260,19 @@ def save_settings():
         "audio_agc_enabled":  AUDIO_AGC_ENABLED,
         "meeting_prompts_enabled": MEETING_PROMPTS_ENABLED,
         "meeting_prompt_audio_source": MEETING_PROMPT_AUDIO_SOURCE,
+        "prayer_reminders_enabled": PRAYER_REMINDERS_ENABLED,
+        "prayer_reminder_minutes": PRAYER_REMINDER_MINUTES,
+        "startup_splash_enabled": STARTUP_SPLASH_ENABLED,
         "whisper_model": WHISPER_MODEL,
         "meta_model": META_MODEL,
         "transcription_backend": TRANSCRIPTION_BACKEND,
         "transcription_language": TRANSCRIPTION_LANGUAGE,
         "auto_generate_notes": AUTO_GENERATE_NOTES,
         "studio_theme": STUDIO_THEME,
+        "dock_style": DOCK_STYLE,
+        "dock_icon_style": DOCK_ICON_STYLE,
+        "focus_ambient_sound": FOCUS_AMBIENT_SOUND,
+        "focus_ambient_volume": FOCUS_AMBIENT_VOLUME,
     }
     try:
         secrets = {name.lower(): globals()[name] for name in
